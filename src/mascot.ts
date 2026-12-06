@@ -41,8 +41,6 @@ void listen<"left" | "right">("mascot:dock-edge", (event) => {
   setDockEdge(event.payload);
 });
 
-requestAnimationFrame(() => {
-  void invoke<"left" | "right">("mascot_ready").then((edge) => {
-    setDockEdge(edge);
-  });
+void invoke<"left" | "right">("mascot_ready").then((edge) => {
+  setDockEdge(edge);
 });

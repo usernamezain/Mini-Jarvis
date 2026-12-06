@@ -333,11 +333,9 @@ void listen("panel:open-settings", () => {
   setSettingsOpen(true);
 });
 
-requestAnimationFrame(() => {
-  void rehydrate().then(() =>
-    invoke<boolean>("panel_ready").then((openSettings) => {
-      if (openSettings) setSettingsOpen(true);
-      if (!openSettings) input?.focus();
-    })
-  );
-});
+void rehydrate().then(() =>
+  invoke<boolean>("panel_ready").then((openSettings) => {
+    if (openSettings) setSettingsOpen(true);
+    if (!openSettings) input?.focus();
+  })
+);

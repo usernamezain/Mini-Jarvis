@@ -160,10 +160,35 @@ fn open_or_focus_panel(app: &tauri::AppHandle, open_settings: bool) -> Result<()
         return Ok(());
     }
 
+    let work = primary_work_area();
+    let cfg = state
+        .config
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let mas = mascot_window_bounds(
+        &work,
+        cfg.dock_edge,
+        cfg.vertical_ratio,
+        MASCOT_LOGICAL_W,
+        MASCOT_LOGICAL_H,
+    );
+    let rect = panel_window_bounds(
+        &work,
+        &mas,
+        cfg.dock_edge,
+        PANEL_LOGICAL_W,
+        PANEL_LOGICAL_H,
+    );
+    let scale = work.dpi.max(96) as f64 / 96.0;
+    let logical_x = rect.x as f64 / scale;
+    let logical_y = rect.y as f64 / scale;
+
     WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
         .title("Mini Jarvis")
         .inner_size(PANEL_LOGICAL_W as f64, PANEL_LOGICAL_H as f64)
-        .visible(false)
+        .position(logical_x, logical_y)
+        .visible(true)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -704,6 +729,16 @@ fn main() {
         .setup(move |app| {
             setup_tray(app, initial_muted)?;
             let _ = app.global_shortcut().register(initial_hotkey.as_str());
+            let cfg = app
+                .state::<AppState>()
+                .config
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            position_mascot(app.handle(), &cfg);
+            if let Some(win) = app.get_webview_window("mascot") {
+                let _ = win.show();
+            }
             spawn_idle_panel_reaper(app.handle().clone());
             Ok(())
         })

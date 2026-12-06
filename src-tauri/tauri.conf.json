@@ -17,7 +17,7 @@
         "url": "mascot.html",
         "width": 280,
         "height": 140,
-        "visible": false,
+        "visible": true,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,
