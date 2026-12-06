@@ -289,7 +289,7 @@ fn build_request(
                 "https://api.groq.com/openai/v1/chat/completions".to_string(),
                 vec![("Authorization".to_string(), format!("Bearer {api_key}"))],
                 json!({
-                    "model": "llama-3.3-70b-versatile",
+                    "model": "llama-3.1-8b-instant",
                     "stream": true,
                     "messages": messages
                 }),

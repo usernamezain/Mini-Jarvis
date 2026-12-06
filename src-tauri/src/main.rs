@@ -276,12 +276,12 @@ fn set_dock_config(
 }
 
 #[tauri::command]
-fn toggle_panel(app: tauri::AppHandle) -> Result<(), String> {
-    let handle = app.clone();
-    app.run_on_main_thread(move || {
-        toggle_mascot_and_panel(&handle);
-    })
-    .map_err(|e| e.to_string())
+async fn toggle_panel(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        toggle_mascot_and_panel(&app);
+    });
+    Ok(())
 }
 
 #[tauri::command]
