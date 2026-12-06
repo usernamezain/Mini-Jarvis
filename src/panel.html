@@ -1,68 +1,81 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Mini Jarvis Ask</title>
-    <link rel="stylesheet" href="./panel.css" />
-  </head>
-  <body>
-    <main class="col">
-      <header class="top">
-        <div class="seg" id="seg" style="grid-template-columns:1fr;padding:3px 10px;">
-          <span style="font-size:12px;font-weight:600;color:var(--ac2);">Pokey · Gemini</span>
-        </div>
-        <button id="clear-chat" class="b ib" type="button" title="Clear" aria-label="Clear">
-          <svg class="i" viewBox="0 0 24 24">
-            <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
-          </svg>
-        </button>
-        <button id="close-btn" class="b ib" type="button" data-m="x" title="Close (Esc)" aria-label="Close">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mini Jarvis Ask</title>
+  <link rel="stylesheet" href="./panel.css" />
+</head>
+
+<body>
+  <main class="col">
+    <header class="top">
+      <div class="seg" id="seg">
+        <i id="segi"></i>
+        <button type="button" data-provider="gemini" class="on">Gemini</button>
+        <button type="button" data-provider="groq">Groq</button>
+      </div>
+      <button id="clear-chat" class="b ib" type="button" title="Clear" aria-label="Clear">
+        <svg class="i" viewBox="0 0 24 24">
+          <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
+        </svg>
+      </button>
+      <button id="close-btn" class="b ib" type="button" data-m="x" title="Close (Esc)" aria-label="Close">
+        <svg class="i" viewBox="0 0 24 24">
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      </button>
+    </header>
+
+    <section id="chat-view" class="view">
+      <div id="msgs" class="msgs"></div>
+      <form id="prompt-form" class="inp">
+        <input id="q" class="in" type="text" placeholder="Ask anything..." autocomplete="off" />
+        <button id="stop-btn" class="b w ib" type="button" hidden title="Cancel stream" aria-label="Cancel">
           <svg class="i" viewBox="0 0 24 24">
             <path d="M6 6l12 12M18 6L6 18" />
           </svg>
         </button>
-      </header>
+        <button id="snd" class="b p ib" type="submit" data-m="send" title="Send" aria-label="Send">
+          <svg class="i" viewBox="0 0 24 24">
+            <path d="M5 12h14M13 6l6 6-6 6" />
+          </svg>
+        </button>
+      </form>
+    </section>
 
-      <section id="chat-view" class="view">
-        <div id="msgs" class="msgs"></div>
-        <form id="prompt-form" class="inp">
-          <input id="q" class="in" type="text" placeholder="Ask anything..." autocomplete="off" />
-          <button id="stop-btn" class="b w ib" type="button" hidden title="Cancel stream" aria-label="Cancel">
-            <svg class="i" viewBox="0 0 24 24">
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
-          <button id="snd" class="b p ib" type="submit" data-m="send" title="Send" aria-label="Send">
-            <svg class="i" viewBox="0 0 24 24">
-              <path d="M5 12h14M13 6l6 6-6 6" />
-            </svg>
-          </button>
-        </form>
-      </section>
+    <section id="result-view" class="rs" hidden>
+      <div class="lg">
+        <span id="res-action">Result</span>
+        <button id="res-back" class="b" type="button" style="margin-left:auto">Back to Ask</button>
+      </div>
+      <div id="res-out" class="out"></div>
+      <div class="row">
+        <button id="res-copy" class="b" type="button" data-m="copy">
+          <svg class="i" viewBox="0 0 24 24">
+            <rect x="9" y="9" width="11" height="11" rx="3" />
+            <path d="M5 15V6a2 2 0 0 1 2-2h8" />
+          </svg>
+          <span>Copy</span>
+        </button>
+        <button id="res-type" class="b" type="button" data-m="kbd">
+          <svg class="i" viewBox="0 0 24 24">
+            <rect x="3" y="6" width="18" height="12" rx="3" />
+            <path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8" />
+          </svg>
+          <span>Type</span>
+        </button>
+        <button id="res-speak" class="b" type="button" data-m="spk" title="Speak with Kokoro-82M">
+          <svg class="i" viewBox="0 0 24 24">
+            <path d="M4 10v4h4l5 4V6l-5 4z" />
+          </svg>
+          <span>Speak</span>
+        </button>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="./panel.ts"></script>
+</body>
 
-      <section id="result-view" class="rs" hidden>
-        <div class="lg">
-          <span id="res-action">Result</span>
-          <button id="res-back" class="b" type="button" style="margin-left:auto">Back to Ask</button>
-        </div>
-        <div id="res-out" class="out"></div>
-        <div class="row">
-          <button id="res-copy" class="b" type="button" data-m="copy">
-            <svg class="i" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="3" /><path d="M5 15V6a2 2 0 0 1 2-2h8" /></svg>
-            <span>Copy</span>
-          </button>
-          <button id="res-type" class="b" type="button" data-m="kbd">
-            <svg class="i" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="3" /><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8" /></svg>
-            <span>Type</span>
-          </button>
-          <button id="res-speak" class="b" type="button" data-m="spk" title="Speak with Kokoro-82M">
-            <svg class="i" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4z" /></svg>
-            <span>Speak</span>
-          </button>
-        </div>
-      </section>
-    </main>
-    <script type="module" src="./panel.ts"></script>
-  </body>
 </html>

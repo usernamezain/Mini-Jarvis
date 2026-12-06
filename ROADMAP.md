@@ -325,3 +325,4 @@ Format: `YYYY-MM-DD | item ID | what was wrong | corrected statement`
 2026-12-06 | M5-A2 | app.close limited to an allow-list | Superseded by M5-A6: exact-match close of the app the user names, protected deny-list, graceful close only, confirmation on voice-triggered closes by default
 2026-12-06 | ORDER | Remaining order was M5, R2, M7, M8, M9 | Superseded order: S1, P1, M5-A6/A7, M8, W1, then remaining R2, M7, M9
 2026-12-06 | GROQ | Groq provider and API key setup were included | Removed Groq across the entire application per user request; Gemini-only cloud provider
+2026-12-06 | S1 | DONE | sherpa-onnx streaming Zipformer 20M int8 live dictation, StreamingCommitter, live listening window, Accurate mode toggle | Pending user live-latency measurement on i5-7300U

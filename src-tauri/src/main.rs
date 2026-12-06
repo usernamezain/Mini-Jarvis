@@ -1,9 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use mini_jarvis_ai::local_models::{
-    download_file_if_missing, kokoro_model_path, kokoro_voice_path, split_sentences_for_tts,
-    whisper_model_path, KokoroTtsEngine, WhisperSttEngine, KOKORO_MODEL_URL,
-    KOKORO_VOICE_BASE_URL, ONNXRUNTIME_DLL_FILE, WHISPER_BASE_EN_URL,
+    download_file_if_missing, ensure_streaming_stt_models, kokoro_model_path, kokoro_voice_path,
+    split_sentences_for_tts, whisper_model_path, KokoroTtsEngine, StreamingCommitter,
+    StreamingSttEngine, WhisperSttEngine, KOKORO_MODEL_URL, KOKORO_VOICE_BASE_URL,
+    ONNXRUNTIME_DLL_FILE, WHISPER_BASE_EN_URL,
 };
 use mini_jarvis_ai::{
     stream_chat, stream_vision, AiErrorKind, ChatRole, ChatTurn, LlmProvider, ReqwestTransport,
@@ -40,8 +41,8 @@ const MASCOT_LOGICAL_W: i32 = 280;
 const MASCOT_LOGICAL_H: i32 = 140;
 const MENU_LOGICAL_W: i32 = 224;
 const MENU_LOGICAL_H: i32 = 198;
-const LISTENING_LOGICAL_W: i32 = 264;
-const LISTENING_LOGICAL_H: i32 = 118;
+const LISTENING_LOGICAL_W: i32 = 284;
+const LISTENING_LOGICAL_H: i32 = 148;
 const PANEL_LOGICAL_W: i32 = 360;
 const PANEL_LOGICAL_H: i32 = 300;
 const SETTINGS_LOGICAL_W: i32 = 430;
@@ -73,6 +74,7 @@ struct PanelSnapshot {
     messages: Vec<ChatMessage>,
     streaming: bool,
     gemini_configured: bool,
+    groq_configured: bool,
     dock_edge: DockEdge,
     muted: bool,
     result: Option<ResultCardSnapshot>,
@@ -98,6 +100,7 @@ struct ResultErrorPayload {
 #[derive(Debug, Clone, Serialize)]
 struct KeyStatus {
     gemini_configured: bool,
+    groq_configured: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -161,6 +164,8 @@ struct AppState {
     notes_last_activity: Mutex<Instant>,
     whisper_engine: Arc<Mutex<Option<WhisperSttEngine>>>,
     whisper_last_used: Arc<Mutex<Instant>>,
+    streaming_stt_engine: Arc<Mutex<Option<StreamingSttEngine>>>,
+    streaming_stt_last_used: Arc<Mutex<Instant>>,
     kokoro_engine: Arc<Mutex<Option<KokoroTtsEngine>>>,
     kokoro_last_used: Arc<Mutex<Instant>>,
     tts_cancel: Arc<AtomicBool>,
@@ -191,13 +196,17 @@ struct ShortcutSummary {
 struct ListeningStatePayload {
     phase: String,
     target_title: Option<String>,
+    live_text: Option<String>,
+    first_word_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 struct SettingsSnapshot {
     active_provider: String,
     gemini_model: String,
+    groq_model: String,
     has_gemini_key: bool,
+    has_groq_key: bool,
     dictate_hotkey: String,
     ask_hotkey: String,
     do_hotkey: String,
@@ -207,6 +216,7 @@ struct SettingsSnapshot {
     app_allow_list: Vec<String>,
     theme: String,
     typing_delay_ms: u64,
+    accurate_dictation_mode: bool,
     auto_speak_responses: bool,
     kokoro_voice: String,
     conflicts: Vec<String>,
@@ -225,6 +235,7 @@ struct SaveSettingsPayload {
     app_allow_list: Vec<String>,
     theme: String,
     typing_delay_ms: u64,
+    accurate_dictation_mode: bool,
     auto_speak_responses: bool,
     kokoro_voice: String,
 }
@@ -579,6 +590,237 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
             apply_no_activate_window(&win);
         }
 
+        // Enforce optional allow-list and password-field check before opening the mic.
+        if !cfg.app_allow_list.is_empty() {
+            let allowed = target.as_ref().is_some_and(|t| {
+                let lower = t.title.to_ascii_lowercase();
+                cfg.app_allow_list
+                    .iter()
+                    .any(|pat| lower.contains(&pat.to_ascii_lowercase()))
+            });
+            if !allowed {
+                if let Some(w) = app_h.get_webview_window("listening") {
+                    let _ = w.close();
+                }
+                let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                state.dictation_active.store(false, Ordering::Relaxed);
+                show_notice_toast(
+                    &app_h,
+                    "Dictation blocked",
+                    "Target app is not in your allow-list.",
+                );
+                return;
+            }
+        }
+        if let Some(ref t) = target
+            && t.focus_kind == FocusKind::Password
+        {
+            if let Some(w) = app_h.get_webview_window("listening") {
+                let _ = w.close();
+            }
+            let _ = app_h.emit_to("mascot", "mascot:listening", false);
+            state.dictation_active.store(false, Ordering::Relaxed);
+            show_notice_toast(
+                &app_h,
+                "Password field",
+                "Refusing to dictate into a password field.",
+            );
+            return;
+        }
+
+        let target_title = target.as_ref().map(|t| t.title.clone());
+
+        if !cfg.accurate_dictation_mode {
+            // S1 Live Streaming Dictation (sherpa-onnx streaming transducer)
+            let model_dir = match ensure_streaming_stt_models(&models_dir()).await {
+                Ok(d) => d,
+                Err(e) => {
+                    if let Some(w) = app_h.get_webview_window("listening") {
+                        let _ = w.close();
+                    }
+                    let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                    state.dictation_active.store(false, Ordering::Relaxed);
+                    show_notice_toast(&app_h, "Streaming STT model download failed", &e.to_string());
+                    return;
+                }
+            };
+
+            let stt_arc = state.streaming_stt_engine.clone();
+            let stt_ts_arc = state.streaming_stt_last_used.clone();
+            let load_res = tokio::task::spawn_blocking(move || -> Result<(), String> {
+                let mut guard = stt_arc.lock().map_err(|_| "streaming stt lock poisoned".to_string())?;
+                if guard.is_none() {
+                    let eng = StreamingSttEngine::load(&model_dir).map_err(|e| e.to_string())?;
+                    *guard = Some(eng);
+                }
+                if let Ok(mut ts) = stt_ts_arc.lock() {
+                    *ts = Instant::now();
+                }
+                Ok(())
+            })
+            .await;
+
+            if !matches!(load_res, Ok(Ok(()))) {
+                if let Some(w) = app_h.get_webview_window("listening") {
+                    let _ = w.close();
+                }
+                let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                state.dictation_active.store(false, Ordering::Relaxed);
+                show_notice_toast(&app_h, "Streaming STT load failed", "Could not initialize sherpa-onnx.");
+                return;
+            }
+
+            let recorder = match MicRecorder::start() {
+                Ok(r) => r,
+                Err(e) => {
+                    if let Some(w) = app_h.get_webview_window("listening") {
+                        let _ = w.close();
+                    }
+                    let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                    state.dictation_active.store(false, Ordering::Relaxed);
+                    show_notice_toast(&app_h, "Microphone error", &e.to_string());
+                    return;
+                }
+            };
+
+            let stream_opt = state
+                .streaming_stt_engine
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|e| e.create_stream()));
+            let Some(stream) = stream_opt else {
+                drop(recorder);
+                if let Some(w) = app_h.get_webview_window("listening") {
+                    let _ = w.close();
+                }
+                let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                state.dictation_active.store(false, Ordering::Relaxed);
+                return;
+            };
+
+            let session_start = Instant::now();
+            let mut first_word_ms: Option<u64> = None;
+            let mut committer = StreamingCommitter::new();
+            let mut last_partial = String::new();
+            let mut stop_rx = stop_rx;
+            let mut interval = tokio::time::interval(Duration::from_millis(80));
+            let max_deadline = tokio::time::sleep(Duration::from_secs(60));
+            tokio::pin!(max_deadline);
+
+            loop {
+                tokio::select! {
+                    _ = &mut stop_rx => break,
+                    _ = &mut max_deadline => break,
+                    _ = interval.tick() => {
+                        if state.dictation_cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let chunk = recorder.take_new_16k_mono();
+                        if chunk.is_empty() {
+                            continue;
+                        }
+                        let (partial_text, is_endpoint) = {
+                            let guard = state.streaming_stt_engine.lock();
+                            if let Ok(g) = guard && let Some(eng) = g.as_ref() {
+                                if let Ok(mut ts) = state.streaming_stt_last_used.lock() {
+                                    *ts = Instant::now();
+                                }
+                                let res = eng.decode_chunk(&stream, &chunk);
+                                if res.1 {
+                                    eng.reset_stream(&stream);
+                                }
+                                res
+                            } else {
+                                (String::new(), false)
+                            }
+                        };
+
+                        let mut delta = committer.on_partial(&partial_text);
+                        if is_endpoint {
+                            let tail = committer.flush_utterance(&partial_text);
+                            if !tail.is_empty() {
+                                delta.push_str(&tail);
+                            }
+                        }
+
+                        if !delta.is_empty() && first_word_ms.is_none() {
+                            first_word_ms = Some(session_start.elapsed().as_millis() as u64);
+                        }
+
+                        if partial_text != last_partial || !delta.is_empty() {
+                            last_partial = partial_text.clone();
+                            let _ = app_h.emit_to(
+                                "listening",
+                                "listening:state",
+                                ListeningStatePayload {
+                                    phase: "listening".to_string(),
+                                    target_title: target_title.clone(),
+                                    live_text: Some(partial_text),
+                                    first_word_ms,
+                                },
+                            );
+                        }
+
+                        if !delta.is_empty() {
+                            match &target {
+                                Some(t) if matches!(t.focus_kind, FocusKind::Editable | FocusKind::Uncertain) => {
+                                    if is_target_still_valid(t.hwnd) {
+                                        let cancel_flag = state.typing_cancel.clone();
+                                        let hwnd = t.hwnd;
+                                        let _ = tokio::task::spawn_blocking(move || {
+                                            type_into_window_with_delay(Some(hwnd), &delta, 0, &cancel_flag, |_, _| {})
+                                        }).await;
+                                    }
+                                }
+                                _ => {
+                                    let _ = open_notes_with_text(&app_h, Some(delta));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let remaining = recorder.stop_and_take_16k_mono();
+            if !state.dictation_cancel.load(Ordering::Relaxed) {
+                let final_text = {
+                    let guard = state.streaming_stt_engine.lock();
+                    if let Ok(g) = guard && let Some(eng) = g.as_ref() {
+                        if !remaining.is_empty() {
+                            let _ = eng.decode_chunk(&stream, &remaining);
+                        }
+                        eng.finish_stream(&stream)
+                    } else {
+                        String::new()
+                    }
+                };
+                let tail = committer.flush_utterance(&final_text);
+                if !tail.is_empty() {
+                    match &target {
+                        Some(t) if matches!(t.focus_kind, FocusKind::Editable | FocusKind::Uncertain) => {
+                            if is_target_still_valid(t.hwnd) {
+                                let cancel_flag = state.typing_cancel.clone();
+                                let hwnd = t.hwnd;
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    type_into_window_with_delay(Some(hwnd), &tail, 0, &cancel_flag, |_, _| {})
+                                }).await;
+                            }
+                        }
+                        _ => {
+                            let _ = open_notes_with_text(&app_h, Some(tail));
+                        }
+                    }
+                }
+            }
+
+            if let Some(w) = app_h.get_webview_window("listening") {
+                let _ = w.close();
+            }
+            let _ = app_h.emit_to("mascot", "mascot:listening", false);
+            state.dictation_active.store(false, Ordering::Relaxed);
+            return;
+        }
+
         let recorder = match MicRecorder::start() {
             Ok(r) => Some(r),
             Err(e) => {
@@ -592,7 +834,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
             }
         };
 
-        // Record up to 30s or until user presses Dictate again / clicks Done / presses Esc.
+        // Accurate mode (`S1-A5`): record up to 30s or until user stops.
         let _ = tokio::time::timeout(Duration::from_secs(30), stop_rx).await;
 
         let audio_16k = recorder
@@ -611,13 +853,14 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
         if let Ok(mut ph) = state.dictation_phase.lock() {
             *ph = "transcribing".to_string();
         }
-        let target_title = target.as_ref().map(|t| t.title.clone());
         let _ = app_h.emit_to(
             "listening",
             "listening:state",
             ListeningStatePayload {
                 phase: "transcribing".to_string(),
                 target_title: target_title.clone(),
+                live_text: None,
+                first_word_ms: None,
             },
         );
 
@@ -861,6 +1104,8 @@ fn listening_ready(state: tauri::State<'_, AppState>) -> ListeningStatePayload {
     ListeningStatePayload {
         phase,
         target_title,
+        live_text: None,
+        first_word_ms: None,
     }
 }
 
@@ -901,6 +1146,7 @@ fn build_settings_snapshot(cfg: &AppConfig) -> SettingsSnapshot {
         app_allow_list: cfg.app_allow_list.clone(),
         theme: cfg.theme.clone(),
         typing_delay_ms: cfg.typing_delay_ms,
+        accurate_dictation_mode: cfg.accurate_dictation_mode,
         auto_speak_responses: cfg.auto_speak_responses,
         kokoro_voice: cfg.kokoro_voice.clone(),
         conflicts: shortcut_conflicts(cfg),
@@ -956,6 +1202,7 @@ fn save_settings(
         let mut guard = state.config.lock().map_err(|_| "config lock poisoned")?;
         guard.active_provider = payload.active_provider;
         guard.gemini_model = payload.gemini_model;
+        guard.groq_model = payload.groq_model;
         guard.dictate_hotkey = payload.dictate_hotkey;
         guard.ask_hotkey = payload.ask_hotkey;
         guard.do_hotkey = payload.do_hotkey;
@@ -965,6 +1212,7 @@ fn save_settings(
         guard.app_allow_list = payload.app_allow_list;
         guard.theme = payload.theme;
         guard.typing_delay_ms = payload.typing_delay_ms;
+        guard.accurate_dictation_mode = payload.accurate_dictation_mode;
         guard.auto_speak_responses = payload.auto_speak_responses;
         guard.kokoro_voice = payload.kokoro_voice;
         *guard = guard.clone().sanitized();
@@ -1232,6 +1480,7 @@ fn get_panel_state(state: tauri::State<'_, AppState>) -> Result<PanelSnapshot, S
         messages: p.messages.clone(),
         streaming: p.streaming,
         gemini_configured: has_api_key("gemini"),
+        groq_configured: has_api_key("groq"),
         dock_edge: cfg.dock_edge,
         muted: cfg.muted,
         result: p.result.clone(),
@@ -1574,6 +1823,7 @@ fn save_api_key(
     set_api_key(provider.as_str(), &key).map_err(|e| e.to_string())?;
     Ok(KeyStatus {
         gemini_configured: has_api_key("gemini"),
+        groq_configured: has_api_key("groq"),
     })
 }
 
@@ -1893,6 +2143,13 @@ fn spawn_idle_panel_reaper(app: tauri::AppHandle) {
             {
                 *eng = None;
             }
+            if let Ok(ts) = state.streaming_stt_last_used.lock()
+                && ts.elapsed() >= Duration::from_secs(model_limit)
+                && let Ok(mut eng) = state.streaming_stt_engine.lock()
+                && eng.is_some()
+            {
+                *eng = None;
+            }
             if let Ok(ts) = state.kokoro_last_used.lock()
                 && ts.elapsed() >= Duration::from_secs(model_limit)
                 && let Ok(mut eng) = state.kokoro_engine.lock()
@@ -2024,6 +2281,8 @@ fn main() {
             notes_last_activity: Mutex::new(Instant::now()),
             whisper_engine: Arc::new(Mutex::new(None)),
             whisper_last_used: Arc::new(Mutex::new(Instant::now())),
+            streaming_stt_engine: Arc::new(Mutex::new(None)),
+            streaming_stt_last_used: Arc::new(Mutex::new(Instant::now())),
             kokoro_engine: Arc::new(Mutex::new(None)),
             kokoro_last_used: Arc::new(Mutex::new(Instant::now())),
             tts_cancel: Arc::new(AtomicBool::new(false)),

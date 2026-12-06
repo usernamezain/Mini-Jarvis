@@ -107,8 +107,29 @@ body {
   margin-left: auto;
 }
 
+.live-text {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--tx);
+  background: var(--s1);
+  border: 1px solid var(--ln);
+  border-radius: 8px;
+  padding: 5px 8px;
+  min-height: 28px;
+  max-height: 44px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lat-lbl {
+  font-size: 10.5px;
+  color: var(--ok);
+  margin-left: auto;
+}
+
 .wv {
-  height: 36px;
+  height: 28px;
   display: flex;
   align-items: center;
   justify-content: center;

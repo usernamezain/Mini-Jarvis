@@ -3,19 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Mini Jarvis Listening</title>
+    <title>Pokey Live Dictation</title>
     <link rel="stylesheet" href="./listening.css" />
   </head>
   <body>
     <main class="listen-card st-l" id="listen-card">
       <div class="listen-top">
         <span class="dot" aria-hidden="true"></span>
-        <span class="state-lbl" id="state-lbl">Listening...</span>
+        <span class="state-lbl" id="state-lbl">Live Dictating</span>
         <span class="target-lbl" id="target-lbl"></span>
       </div>
+      <div class="live-text" id="live-text">Speak now...</div>
       <div class="wv" id="waveform" aria-hidden="true"></div>
       <div class="listen-foot">
         <span class="hint" id="hint-lbl">Esc cancel</span>
+        <span class="lat-lbl" id="lat-lbl"></span>
         <button class="stop-btn" id="stop-btn" type="button">Done</button>
       </div>
     </main>

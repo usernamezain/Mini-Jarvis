@@ -14,6 +14,30 @@ pub const KOKORO_MODEL_URL: &str =
     "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx";
 pub const KOKORO_VOICE_BASE_URL: &str =
     "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices";
+pub const STREAMING_STT_BASE_URL: &str =
+    "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/resolve/main";
+pub const STREAMING_ENCODER_FILE: &str = "encoder-epoch-99-avg-1.int8.onnx";
+pub const STREAMING_DECODER_FILE: &str = "decoder-epoch-99-avg-1.onnx";
+pub const STREAMING_JOINER_FILE: &str = "joiner-epoch-99-avg-1.int8.onnx";
+pub const STREAMING_TOKENS_FILE: &str = "tokens.txt";
+
+pub fn streaming_stt_dir(models_dir: &Path) -> PathBuf {
+    models_dir.join("zipformer-en-20m")
+}
+
+pub async fn ensure_streaming_stt_models(models_dir: &Path) -> Result<PathBuf, AiError> {
+    let dir = streaming_stt_dir(models_dir);
+    for file in [
+        STREAMING_ENCODER_FILE,
+        STREAMING_DECODER_FILE,
+        STREAMING_JOINER_FILE,
+        STREAMING_TOKENS_FILE,
+    ] {
+        let url = format!("{STREAMING_STT_BASE_URL}/{file}");
+        download_file_if_missing(&url, &dir.join(file)).await?;
+    }
+    Ok(dir)
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LocalModelsStatus {
@@ -183,6 +207,7 @@ impl WhisperSttEngine {
                 whisper_rs::SamplingStrategy::Greedy { best_of: 1 },
             );
             params.set_language(Some("en"));
+            params.set_n_threads(4);
             params.set_print_special(false);
             params.set_print_progress(false);
             params.set_print_realtime(false);
@@ -344,9 +369,170 @@ impl KokoroTtsEngine {
     }
 }
 
+/// `S1-A3` commit policy: commits only words stable across consecutive decodes; never backspaces.
+#[derive(Debug, Default)]
+pub struct StreamingCommitter {
+    committed_word_count: usize,
+    prev_words: Vec<String>,
+    need_leading_space: bool,
+}
+
+impl StreamingCommitter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Feeds the latest partial transcript from the current utterance and returns newly committed text.
+    pub fn on_partial(&mut self, current_text: &str) -> String {
+        let cur_words: Vec<String> = current_text
+            .split_whitespace()
+            .map(ToString::to_string)
+            .collect();
+
+        // Hold back the trailing word while the speaker may still be mid-word.
+        let max_stable = cur_words.len().saturating_sub(1);
+        let common = self
+            .prev_words
+            .iter()
+            .zip(cur_words.iter())
+            .take(max_stable)
+            .take_while(|(a, b)| a == b)
+            .count();
+
+        let mut delta = String::new();
+        if common > self.committed_word_count {
+            for word in &cur_words[self.committed_word_count..common] {
+                if self.need_leading_space {
+                    delta.push(' ');
+                }
+                delta.push_str(word);
+                self.need_leading_space = true;
+            }
+            self.committed_word_count = common;
+        }
+        self.prev_words = cur_words;
+        delta
+    }
+
+    /// Flushes any remaining uncommitted tail words on endpoint or stop, then resets utterance counters.
+    pub fn flush_utterance(&mut self, final_text: &str) -> String {
+        let cur_words: Vec<String> = final_text
+            .split_whitespace()
+            .map(ToString::to_string)
+            .collect();
+        let mut delta = String::new();
+        if cur_words.len() > self.committed_word_count {
+            for word in &cur_words[self.committed_word_count..] {
+                if self.need_leading_space {
+                    delta.push(' ');
+                }
+                delta.push_str(word);
+                self.need_leading_space = true;
+            }
+        }
+        self.committed_word_count = 0;
+        self.prev_words.clear();
+        delta
+    }
+}
+
+/// Live streaming transducer STT engine powered by `sherpa-onnx`.
+pub struct StreamingSttEngine {
+    #[cfg(feature = "streaming-stt")]
+    recognizer: sherpa_onnx::OnlineRecognizer,
+}
+
+impl StreamingSttEngine {
+    pub fn load(model_dir: &Path) -> Result<Self, AiError> {
+        #[cfg(feature = "streaming-stt")]
+        {
+            let encoder = model_dir.join(STREAMING_ENCODER_FILE);
+            let decoder = model_dir.join(STREAMING_DECODER_FILE);
+            let joiner = model_dir.join(STREAMING_JOINER_FILE);
+            let tokens = model_dir.join(STREAMING_TOKENS_FILE);
+            for p in [&encoder, &decoder, &joiner, &tokens] {
+                if !p.is_file() {
+                    return Err(AiError::Provider(format!(
+                        "Streaming STT file missing: {}",
+                        p.display()
+                    )));
+                }
+            }
+            let mut config = sherpa_onnx::OnlineRecognizerConfig::default();
+            config.model_config.transducer.encoder = Some(encoder.to_string_lossy().into_owned());
+            config.model_config.transducer.decoder = Some(decoder.to_string_lossy().into_owned());
+            config.model_config.transducer.joiner = Some(joiner.to_string_lossy().into_owned());
+            config.model_config.tokens = Some(tokens.to_string_lossy().into_owned());
+            config.model_config.num_threads = 2;
+            config.model_config.provider = Some("cpu".to_string());
+            config.decoding_method = Some("greedy_search".to_string());
+            config.enable_endpoint = true;
+
+            let recognizer = sherpa_onnx::OnlineRecognizer::create(&config).ok_or_else(|| {
+                AiError::Provider("sherpa-onnx OnlineRecognizer::create failed".into())
+            })?;
+            Ok(Self { recognizer })
+        }
+        #[cfg(not(feature = "streaming-stt"))]
+        {
+            let _ = model_dir;
+            Err(AiError::Provider("streaming-stt feature is not enabled".into()))
+        }
+    }
+
+    #[cfg(feature = "streaming-stt")]
+    pub fn create_stream(&self) -> sherpa_onnx::OnlineStream {
+        self.recognizer.create_stream()
+    }
+
+    #[cfg(feature = "streaming-stt")]
+    pub fn decode_chunk(&self, stream: &sherpa_onnx::OnlineStream, samples_16k: &[f32]) -> (String, bool) {
+        if !samples_16k.is_empty() {
+            stream.accept_waveform(16_000, samples_16k);
+        }
+        while self.recognizer.is_ready(stream) {
+            self.recognizer.decode(stream);
+        }
+        let text = self
+            .recognizer
+            .get_result(stream)
+            .map(|r| r.text)
+            .unwrap_or_default();
+        let endpoint = self.recognizer.is_endpoint(stream);
+        (text, endpoint)
+    }
+
+    #[cfg(feature = "streaming-stt")]
+    pub fn finish_stream(&self, stream: &sherpa_onnx::OnlineStream) -> String {
+        stream.input_finished();
+        while self.recognizer.is_ready(stream) {
+            self.recognizer.decode(stream);
+        }
+        self.recognizer
+            .get_result(stream)
+            .map(|r| r.text)
+            .unwrap_or_default()
+    }
+
+    #[cfg(feature = "streaming-stt")]
+    pub fn reset_stream(&self, stream: &sherpa_onnx::OnlineStream) {
+        self.recognizer.reset(stream);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn committer_commits_stable_words_and_flushes_tail() {
+        let mut c = StreamingCommitter::new();
+        assert_eq!(c.on_partial("hel"), "");
+        assert_eq!(c.on_partial("hello wor"), "");
+        assert_eq!(c.on_partial("hello world"), "hello");
+        assert_eq!(c.on_partial("hello world tod"), " world");
+        assert_eq!(c.flush_utterance("hello world today"), " today");
+    }
 
     #[test]
     fn splits_long_text_into_sentences() {

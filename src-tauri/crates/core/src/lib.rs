@@ -37,6 +37,7 @@ pub struct AppConfig {
     pub muted: bool,
     pub active_provider: String,
     pub gemini_model: String,
+    pub groq_model: String,
     pub toggle_hotkey: String,
     pub dictate_hotkey: String,
     pub ask_hotkey: String,
@@ -45,6 +46,7 @@ pub struct AppConfig {
     pub app_allow_list: Vec<String>,
     pub theme: String,
     pub typing_delay_ms: u64,
+    pub accurate_dictation_mode: bool,
     pub auto_speak_responses: bool,
     pub kokoro_voice: String,
     pub panel_idle_destroy_secs: u64,
@@ -59,6 +61,7 @@ impl Default for AppConfig {
             muted: false,
             active_provider: "gemini".to_string(),
             gemini_model: "gemini-3.5-flash-lite".to_string(),
+            groq_model: "llama-3.1-8b-instant".to_string(),
             toggle_hotkey: "CommandOrControl+Shift+Space".to_string(),
             dictate_hotkey: "CommandOrControl+Alt+D".to_string(),
             ask_hotkey: "CommandOrControl+Shift+A".to_string(),
@@ -67,6 +70,7 @@ impl Default for AppConfig {
             app_allow_list: Vec::new(),
             theme: "dark".to_string(),
             typing_delay_ms: 18,
+            accurate_dictation_mode: false,
             auto_speak_responses: false,
             kokoro_voice: "af_heart".to_string(),
             panel_idle_destroy_secs: 60,
@@ -82,11 +86,18 @@ impl AppConfig {
             self.vertical_ratio = 0.5;
         }
         self.vertical_ratio = self.vertical_ratio.clamp(0.0, 1.0);
-        self.active_provider = "gemini".to_string();
+        if self.active_provider != "gemini" && self.active_provider != "groq" {
+            self.active_provider = "gemini".to_string();
+        }
         if self.gemini_model.trim().is_empty() {
             self.gemini_model = "gemini-3.5-flash-lite".to_string();
         } else {
             self.gemini_model = self.gemini_model.trim().to_string();
+        }
+        if self.groq_model.trim().is_empty() {
+            self.groq_model = "llama-3.1-8b-instant".to_string();
+        } else {
+            self.groq_model = self.groq_model.trim().to_string();
         }
         self.toggle_hotkey = self.toggle_hotkey.trim().to_string();
         self.dictate_hotkey = self.dictate_hotkey.trim().to_string();
@@ -193,6 +204,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), CoreError> {
 fn keyring_account(provider: &str) -> Result<&'static str, CoreError> {
     match provider {
         "gemini" => Ok("gemini_api_key"),
+        "groq" => Ok("groq_api_key"),
         other => Err(CoreError::Config(format!("unknown provider: {other}"))),
     }
 }

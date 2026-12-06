@@ -4,11 +4,15 @@ import { listen } from "@tauri-apps/api/event";
 interface ListeningStatePayload {
   phase: "listening" | "transcribing";
   target_title?: string | null;
+  live_text?: string | null;
+  first_word_ms?: number | null;
 }
 
 const card = document.getElementById("listen-card") as HTMLElement | null;
 const stateLbl = document.getElementById("state-lbl") as HTMLSpanElement | null;
 const targetLbl = document.getElementById("target-lbl") as HTMLSpanElement | null;
+const liveTextEl = document.getElementById("live-text") as HTMLDivElement | null;
+const latLbl = document.getElementById("lat-lbl") as HTMLSpanElement | null;
 const hintLbl = document.getElementById("hint-lbl") as HTMLSpanElement | null;
 const stopBtn = document.getElementById("stop-btn") as HTMLButtonElement | null;
 const wv = document.getElementById("waveform") as HTMLDivElement | null;
@@ -26,13 +30,19 @@ function applyState(payload: ListeningStatePayload): void {
   card?.classList.toggle("st-l", !isTranscribing);
   card?.classList.toggle("st-t", isTranscribing);
   if (stateLbl) {
-    stateLbl.textContent = isTranscribing ? "Transcribing..." : "Listening...";
+    stateLbl.textContent = isTranscribing ? "Transcribing..." : "Live Dictating";
   }
   if (targetLbl) {
     targetLbl.textContent = payload.target_title?.trim() || "Notes fallback";
   }
+  if (liveTextEl && typeof payload.live_text === "string") {
+    liveTextEl.textContent = payload.live_text.trim() || "Speak now...";
+  }
+  if (latLbl && typeof payload.first_word_ms === "number") {
+    latLbl.textContent = `1st word ${payload.first_word_ms} ms`;
+  }
   if (hintLbl) {
-    hintLbl.textContent = isTranscribing ? "Processing speech" : "Esc cancel";
+    hintLbl.textContent = isTranscribing ? "Accurate mode" : "Esc cancel";
   }
   if (stopBtn) {
     stopBtn.disabled = isTranscribing;

@@ -1,121 +1,147 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Mini Jarvis Settings</title>
-    <link rel="stylesheet" href="./settings.css" />
-  </head>
-  <body>
-    <main class="settings-shell">
-      <header class="settings-head">
-        <div class="title-wrap">
-          <span class="dot" aria-hidden="true"></span>
-          <h1>Settings</h1>
-        </div>
-        <button class="close-btn" id="close-btn" type="button" title="Close">✕</button>
-      </header>
 
-      <div class="settings-scroll">
-        <section class="group">
-          <h2>AI Model &amp; API Key (Gemini)</h2>
-          <label class="field">
-            <span>Gemini Model</span>
-            <input id="gemini-model" type="text" placeholder="gemini-3.5-flash-lite" />
-          </label>
-          <label class="field">
-            <span>Gemini API Key <em class="badge" id="gem-badge">Not set</em></span>
-            <input id="gemini-key" type="password" placeholder="AIza..." autocomplete="off" />
-          </label>
-          <div class="row-actions">
-            <button class="btn-secondary" id="save-keys-btn" type="button">Save Key</button>
-            <span class="status-msg" id="keys-status"></span>
-          </div>
-        </section>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mini Jarvis Settings</title>
+  <link rel="stylesheet" href="./settings.css" />
+</head>
 
-        <section class="group">
-          <h2>Global Shortcuts</h2>
-          <div class="conflict-banner hidden" id="conflict-banner"></div>
-          <label class="field">
-            <span>Dictate</span>
-            <input id="sc-dictate" type="text" placeholder="CommandOrControl+Alt+D" />
-          </label>
-          <label class="field">
-            <span>Ask</span>
-            <input id="sc-ask" type="text" placeholder="CommandOrControl+Shift+A" />
-          </label>
-          <label class="field">
-            <span>Do</span>
-            <input id="sc-do" type="text" placeholder="CommandOrControl+Shift+K" />
-          </label>
-          <label class="field">
-            <span>Capture</span>
-            <input id="sc-capture" type="text" placeholder="CommandOrControl+Shift+S" />
-          </label>
-          <label class="field">
-            <span>Toggle Mascot Menu</span>
-            <input id="sc-toggle" type="text" placeholder="CommandOrControl+Shift+Space" />
-          </label>
-        </section>
-
-        <section class="group">
-          <h2>Appearance, Typing &amp; Voice</h2>
-          <label class="field">
-            <span>Theme</span>
-            <select id="theme-select">
-              <option value="dark">Obsidian Dark (Default)</option>
-              <option value="midnight">Midnight Blue</option>
-              <option value="oled">OLED Black</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Typing Speed (M4 SendInput delay)</span>
-            <select id="typing-speed">
-              <option value="5">Fast (5 ms/batch)</option>
-              <option value="18">Natural (18 ms/batch)</option>
-              <option value="40">Careful (40 ms/batch)</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Kokoro-82M Voice (activates in M7)</span>
-            <select id="kokoro-voice">
-              <option value="af_heart">af_heart (Warm)</option>
-              <option value="af_bella">af_bella (Clear)</option>
-              <option value="am_adam">am_adam (Deep)</option>
-              <option value="bf_emma">bf_emma (British)</option>
-            </select>
-          </label>
-          <label class="row-actions" style="cursor:pointer;">
-            <input id="auto-speak" type="checkbox" style="width:auto;" />
-            <span style="font-size:12px;">Auto-speak Ask/Do answers with Kokoro-82M</span>
-          </label>
-          <div class="row-actions">
-            <button class="btn-secondary" id="download-models-btn" type="button">Download Local Models</button>
-            <span class="status-msg" id="models-status"></span>
-          </div>
-        </section>
-
-        <section class="group">
-          <h2>Mascot &amp; Target Allow-List</h2>
-          <label class="field">
-            <span>Dock Edge</span>
-            <select id="dock-edge">
-              <option value="right">Right</option>
-              <option value="left">Left</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Target Allow-List (optional, comma-separated titles)</span>
-            <input id="allow-list" type="text" placeholder="Leave empty to allow all non-elevated apps" />
-          </label>
-        </section>
+<body>
+  <main class="settings-shell">
+    <header class="settings-head">
+      <div class="title-wrap">
+        <span class="dot" aria-hidden="true"></span>
+        <h1>Settings</h1>
       </div>
+      <button class="close-btn" id="close-btn" type="button" title="Close">✕</button>
+    </header>
 
-      <footer class="settings-foot">
-        <span class="status-msg" id="save-status"></span>
-        <button class="btn-primary" id="save-settings-btn" type="button">Save Settings</button>
-      </footer>
-    </main>
-    <script type="module" src="./settings.ts"></script>
-  </body>
+    <div class="settings-scroll">
+      <section class="group">
+        <h2>AI Provider &amp; Models</h2>
+        <label class="field">
+          <span>Active Provider</span>
+          <select id="provider-select">
+            <option value="gemini">Gemini</option>
+            <option value="groq">Groq</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Gemini Model</span>
+          <input id="gemini-model" type="text" placeholder="gemini-3.5-flash-lite" />
+        </label>
+        <label class="field">
+          <span>Groq Model</span>
+          <input id="groq-model" type="text" placeholder="llama-3.1-8b-instant" />
+        </label>
+      </section>
+
+      <section class="group">
+        <h2>API Keys (Windows Credential Manager)</h2>
+        <label class="field">
+          <span>Gemini API Key <em class="badge" id="gem-badge">Not set</em></span>
+          <input id="gemini-key" type="password" placeholder="AIza..." autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>Groq API Key <em class="badge" id="groq-badge">Not set</em></span>
+          <input id="groq-key" type="password" placeholder="gsk_..." autocomplete="off" />
+        </label>
+        <div class="row-actions">
+          <button class="btn-secondary" id="save-keys-btn" type="button">Save Keys</button>
+          <span class="status-msg" id="keys-status"></span>
+        </div>
+      </section>
+
+      <section class="group">
+        <h2>Global Shortcuts</h2>
+        <div class="conflict-banner hidden" id="conflict-banner"></div>
+        <label class="field">
+          <span>Dictate</span>
+          <input id="sc-dictate" type="text" placeholder="CommandOrControl+Alt+D" />
+        </label>
+        <label class="field">
+          <span>Ask</span>
+          <input id="sc-ask" type="text" placeholder="CommandOrControl+Shift+A" />
+        </label>
+        <label class="field">
+          <span>Do</span>
+          <input id="sc-do" type="text" placeholder="CommandOrControl+Shift+K" />
+        </label>
+        <label class="field">
+          <span>Capture</span>
+          <input id="sc-capture" type="text" placeholder="CommandOrControl+Shift+S" />
+        </label>
+        <label class="field">
+          <span>Toggle Mascot Menu</span>
+          <input id="sc-toggle" type="text" placeholder="CommandOrControl+Shift+Space" />
+        </label>
+      </section>
+
+      <section class="group">
+        <h2>Appearance, Typing &amp; Voice</h2>
+        <label class="field">
+          <span>Theme</span>
+          <select id="theme-select">
+            <option value="dark">Obsidian Dark (Default)</option>
+            <option value="midnight">Midnight Blue</option>
+            <option value="oled">OLED Black</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Typing Speed (M4 SendInput delay)</span>
+          <select id="typing-speed">
+            <option value="5">Fast (5 ms/batch)</option>
+            <option value="18">Natural (18 ms/batch)</option>
+            <option value="40">Careful (40 ms/batch)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Kokoro-82M Voice (activates in M7)</span>
+          <select id="kokoro-voice">
+            <option value="af_heart">af_heart (Warm)</option>
+            <option value="af_bella">af_bella (Clear)</option>
+            <option value="am_adam">am_adam (Deep)</option>
+            <option value="bf_emma">bf_emma (British)</option>
+          </select>
+        </label>
+        <label class="row-actions" style="cursor:pointer;">
+          <input id="accurate-mode" type="checkbox" style="width:auto;" />
+          <span style="font-size:12px;">Accurate mode (Whisper after stop instead of live typing)</span>
+        </label>
+        <label class="row-actions" style="cursor:pointer;">
+          <input id="auto-speak" type="checkbox" style="width:auto;" />
+          <span style="font-size:12px;">Auto-speak Ask/Do answers with Kokoro-82M</span>
+        </label>
+        <div class="row-actions">
+          <button class="btn-secondary" id="download-models-btn" type="button">Download Local Models</button>
+          <span class="status-msg" id="models-status"></span>
+        </div>
+      </section>
+
+      <section class="group">
+        <h2>Mascot &amp; Target Allow-List</h2>
+        <label class="field">
+          <span>Dock Edge</span>
+          <select id="dock-edge">
+            <option value="right">Right</option>
+            <option value="left">Left</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Target Allow-List (optional, comma-separated titles)</span>
+          <input id="allow-list" type="text" placeholder="Leave empty to allow all non-elevated apps" />
+        </label>
+      </section>
+    </div>
+
+    <footer class="settings-foot">
+      <span class="status-msg" id="save-status"></span>
+      <button class="btn-primary" id="save-settings-btn" type="button">Save Settings</button>
+    </footer>
+  </main>
+  <script type="module" src="./settings.ts"></script>
+</body>
+
 </html>

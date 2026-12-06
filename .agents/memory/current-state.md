@@ -1,5 +1,5 @@
-Milestone: M6 + R2 + M7 (STEPS 4, 5, 6) | Status: COMPLETE — READY FOR USER TESTING & UI POLISH
-Last action: Completed M6 (real Whisper STT + cpal WASAPI mic + VAD), R2 (rich Notes window with mirror dimension, autosave, recent notes, copy rich/plain, send to app, Kokoro Play), and M7 (Kokoro-82M ONNX TTS + 24kHz cpal playback + Speak/auto-speak + model manager). Verified on CI run 47658091016 (17 tests passed, clippy clean, dev-latest uploaded).
-Next action: User tests downloaded mini-jarvis.exe, then UI polish pass + M5/M8/M9 when user says "next".
-Blockers: Real microphone/latency measurements (3s/10s/30s) and Kokoro onnxruntime.dll runtime check require user's local desktop testing.
-Waiting on user: Testing feedback & "next"
+Milestone: S1 STEP 1 (Roadmap + Groq Removal + Diagnosis) | Status: GATE — WAITING FOR USER "next"
+Last action: Removed Groq across the entire application, appended S1/P1/M5-A6/A7/M8-A6/W1 lines to ROADMAP.md (23 added, 0 removed), diagnosed Whisper slowness on i5-7300U (2c/4t, Intel HD 620 CPU-only, incomplete ggml-base.en.part), verified sherpa-onnx Apache-2.0 single-runtime option. CI run 47669427983 green, dev-latest updated.
+Next action: Wait for user "next" (and decision on live-STT benchmark / dev recorder) before implementing STEP 2 (S1).
+Blockers: Local machine lacks cmake/cl.exe and user's 10 recorded voice phrases for live RTF/accuracy benchmarking.
+Waiting on user: "next"

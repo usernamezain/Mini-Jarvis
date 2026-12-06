@@ -172,3 +172,8 @@ The `src-tauri` workspace is split into focused crates to enforce separation of 
 ### 1o. Compact Ask/Do Floating Popup & Configurable Typing/Theme (`2026-12-06`)
 - **Decision**: `Ask`, `Do`, and `Dictate` never open the large main/settings window; `Ask` and `Do` open a compact floating popup (`360x260` logical) with a nice loading shimmer and streaming answer card, matching the lightweight feel of the `listening` popup.
 - **Settings Separation**: Theme (`dark`, `midnight`, `oled`), typing speed (`typing_delay_ms`, default `18ms`, range `0..=100ms`), Kokoro-82M auto-speak toggle (`auto_speak_responses`, wired to audio in M7), API keys, models, shortcuts, dock edge, and app allow-list live exclusively in the separate `Settings` window.
+
+### 1p. Live Streaming Dictation Engine (`S1-A2`, `2026-12-06`)
+- **Decision**: Chose **`sherpa-onnx` (`2.0.3`, Apache-2.0)** with `csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17` (`int8` encoder/joiner) for live word-by-word dictation (`S1-A1..S1-A4`), keeping `whisper-rs` as optional **Accurate mode** (`S1-A5`).
+- **Commit Policy (`S1-A3`)**: `StreamingCommitter` types only words stable across 2 consecutive decodes (never backspacing or rewriting committed text) and flushes the tail immediately on endpoint/stop.
+- **Single-Runtime Synergy (RULE 4)**: `sherpa-onnx` can also serve `"Hey Pokey"` keyword spotting (`W1`) and Kokoro-82M TTS on a single ONNX Runtime.

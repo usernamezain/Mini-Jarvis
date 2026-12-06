@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-type Provider = "gemini";
+type Provider = "gemini" | "groq";
 type ErrorKind =
   | "invalid_key"
   | "rate_limited"
@@ -32,11 +32,14 @@ interface PanelSnapshot {
   messages: ChatMessage[];
   streaming: boolean;
   gemini_configured: boolean;
+  groq_configured: boolean;
   dock_edge: "left" | "right";
   muted: boolean;
   result: ResultCardSnapshot | null;
 }
 
+const segButtons = document.querySelectorAll<HTMLButtonElement>("#seg button");
+const segi = document.getElementById("segi") as HTMLElement | null;
 const clearChatBtn = document.getElementById("clear-chat") as HTMLButtonElement | null;
 const closeBtn = document.getElementById("close-btn") as HTMLButtonElement | null;
 const chatView = document.getElementById("chat-view") as HTMLElement | null;
@@ -57,7 +60,13 @@ let streaming = false;
 let messages: ChatMessage[] = [];
 let resultCard: ResultCardSnapshot | null = null;
 
-function setProviderUi(_provider: Provider): void {}
+function setProviderUi(provider: Provider): void {
+  const idx = provider === "groq" ? 1 : 0;
+  if (segi) segi.style.transform = `translateX(${idx * 100}%)`;
+  segButtons.forEach((btn) => {
+    btn.classList.toggle("on", btn.dataset.provider === provider);
+  });
+}
 
 function setStreamingUi(isStreaming: boolean): void {
   streaming = isStreaming;
@@ -234,6 +243,14 @@ async function rehydrate(): Promise<void> {
   renderMessages();
   if (resultCard) renderResultCard();
 }
+
+segButtons.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const provider = btn.dataset.provider === "groq" ? "groq" : "gemini";
+    setProviderUi(provider);
+    void invoke("set_provider", { provider });
+  });
+});
 
 clearChatBtn?.addEventListener("click", () => {
   void invoke("clear_chat").then(() => {

@@ -197,6 +197,24 @@ impl MicRecorder {
             .unwrap_or_default();
         resample_to_16k_mono(&raw, self.sample_rate, self.channels)
     }
+
+    /// Drains newly captured audio frames since the last call and returns 16 kHz mono PCM (`S1`).
+    pub fn take_new_16k_mono(&self) -> Vec<f32> {
+        let ch = self.channels.max(1) as usize;
+        let raw = self
+            .samples
+            .lock()
+            .map(|mut g| {
+                let complete = (g.len() / ch) * ch;
+                if complete == 0 {
+                    Vec::new()
+                } else {
+                    g.drain(..complete).collect()
+                }
+            })
+            .unwrap_or_default();
+        resample_to_16k_mono(&raw, self.sample_rate, self.channels)
+    }
 }
 
 #[cfg(not(feature = "audio-io"))]

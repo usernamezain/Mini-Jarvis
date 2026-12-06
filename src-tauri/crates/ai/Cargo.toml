@@ -8,6 +8,7 @@ description = "LLM clients (Gemini/Groq), Whisper STT, and Kokoro TTS for Mini J
 [features]
 default = []
 stt = ["dep:whisper-rs"]
+streaming-stt = ["dep:sherpa-onnx"]
 tts = ["dep:ort", "dep:loqui-g2p"]
 
 [dependencies]
@@ -19,6 +20,7 @@ ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dyn
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "stream", "json"] }
 serde.workspace = true
 serde_json.workspace = true
+sherpa-onnx = { version = "2.0.3", optional = true }
 thiserror.workspace = true
 tokio.workspace = true
 whisper-rs = { version = "0.16", optional = true }
