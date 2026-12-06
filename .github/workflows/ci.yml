@@ -125,9 +125,9 @@ jobs:
           $dir = "$env:APPDATA\MiniJarvis\models"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           if (!(Test-Path "$dir\onnxruntime.dll")) {
-            Invoke-WebRequest -Uri "https://github.com/microsoft/onnxruntime/releases/download/v1.23.0/onnxruntime-win-x64-1.23.0.zip" -OutFile "$env:TEMP\ort.zip"
+            Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg" -OutFile "$env:TEMP\ort.zip"
             Expand-Archive -Path "$env:TEMP\ort.zip" -DestinationPath "$env:TEMP\ort" -Force
-            Copy-Item "$env:TEMP\ort\onnxruntime-win-x64-1.23.0\lib\onnxruntime.dll" "$dir\onnxruntime.dll"
+            Copy-Item "$env:TEMP\ort\runtimes\win-x64\native\onnxruntime.dll" "$dir\onnxruntime.dll"
           }
           if (!(Test-Path "$dir\kokoro-v1.0.int8.onnx")) {
             Invoke-WebRequest -Uri "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx" -OutFile "$dir\kokoro-v1.0.int8.onnx"
