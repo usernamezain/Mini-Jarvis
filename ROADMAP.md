@@ -231,6 +231,7 @@ Statuses: `STARTED`, `IN PROGRESS`, `BLOCKED`, `DONE`, `SUPERSEDED`, `NOTE`.
 2026-12-06 | M0-A6 | DONE | cargo build --release (4,681,728 B) and cargo clippy --workspace -- -D warnings green | M0-A7
 2026-12-06 | M0-A7 | DONE | .github/workflows/ci.yml, release.yml, docs/MANUAL_CHECKS.md, AGENTS.md, .agents/ | M0-A8
 2026-12-06 | M0-A8 | DONE | https://github.com/usernamezain/Mini-Jarvis/actions/runs/47603684359 (success in 6m5s) | M0-A3
+2026-12-06 | M0-A3 | DONE | https://github.com/usernamezain/Mini-Jarvis/actions/runs/47606874348 (20 WAVs + spike-results.log uploaded & downloaded to spike-output/) | User listens to spike WAVs and says "next" for M1
 
 ## 11. Addenda: new items (append only)
 
