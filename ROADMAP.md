@@ -261,6 +261,11 @@ Statuses: `STARTED`, `IN PROGRESS`, `BLOCKED`, `DONE`, `SUPERSEDED`, `NOTE`.
 2026-12-06 | M3-A7 | DONE | docs/DECISIONS.md#1j (Win32 BitBlt primary on Win10/11; WGC/DXGI fallback documented) | M3-01..M3-02 manual checks
 2026-12-06 | M3 | DONE | User confirmed next phase; CI run 47641344942 green (10 tests passed, exe 5.72 MB) | Start M4
 2026-12-06 | M4 | STARTED | User said "ok continue next phase as well" | Implement M4-A1..M4-A5 (SendInput Unicode, UIA IsPassword + TokenElevation guard, Esc cancel, Frame 8 toast)
+2026-12-06 | M4-A1 | DONE | src-tauri/crates/os_control/src/lib.rs (build_unicode_inputs UTF-16 surrogate pairs + unit test passing on CI run 47650960385) | User verifies M4-01 locally
+2026-12-06 | M4-A2 | DONE | src-tauri/crates/os_control/src/lib.rs (self-PID check, TokenElevation check, UIA CurrentIsPassword check) | User verifies M4-02 locally
+2026-12-06 | M4-A3 | DONE | src-tauri/crates/os_control/src/lib.rs (GetAsyncKeyState(VK_ESCAPE) + AtomicBool cancel between 8-input batches) | User verifies M4-01 locally
+2026-12-06 | M4-A4 | DONE | src-tauri/src/main.rs (copy_text via tauri-plugin-clipboard-manager, SendInput direct without touching clipboard) | User verifies Copy/Type
+2026-12-06 | M4-A5 | DONE | src/toast.html + toast.css + toast.ts + capabilities/toast.json (non-activating Frame 8 toast window) | M4-01..M4-02 manual checks
 
 ## 11. Addenda: new items (append only)
 
