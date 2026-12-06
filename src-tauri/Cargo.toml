@@ -46,7 +46,7 @@ custom-protocol = ["tauri/custom-protocol"]
 [dependencies]
 mini-jarvis-core = { path = "crates/core" }
 mini-jarvis-audio = { path = "crates/audio", features = ["audio-io"] }
-mini-jarvis-ai = { path = "crates/ai", features = ["stt", "streaming-stt", "tts"] }
+mini-jarvis-ai = { path = "crates/ai", features = ["streaming-stt", "tts"] }
 mini-jarvis-os-control = { path = "crates/os_control" }
 serde.workspace = true
 serde_json.workspace = true
