@@ -26,3 +26,16 @@
 - `src/panel.html|css|ts`: reshaped `Ask`/`Do` into compact `360x300` floating popup with no Settings gear button inside, glowing loading shimmer (`Thinking...`), and `Type` / `Copy` / `Speak (M7)` buttons on answers.
 - `src/settings.html|ts`: added Theme, Typing Speed (`5ms`/`18ms`/`40ms`), and Kokoro-82M voice settings (`af_heart` etc., activates in M7).
 - Verified: `npm run build` (483ms) + Windows CI run `47655735204` (`cargo clippy -- -D warnings` clean, 13 unit tests passed, `tauri build --no-bundle` succeeded). Uploaded `mini-jarvis.exe` to `dev-latest`.
+
+## 2026-12-06 — STEPS 4, 5, 6 (M6 Whisper STT + R2 Notes + M7 Kokoro-82M TTS)
+- **M6 (Whisper STT)**:
+  - `src-tauri/crates/audio/src/lib.rs`: `MicRecorder` (cpal WASAPI input), `resample_to_16k_mono`, `trim_silence_vad`.
+  - `src-tauri/crates/ai/src/local_models.rs`: `WhisperSttEngine` (`whisper-rs`, `ggml-base.en.bin` auto-download + idle unload).
+  - `src-tauri/src/main.rs`: wired real mic capture -> VAD -> Whisper transcription into `trigger_dictate` (`R1-A5` routing).
+- **R2 (Rich Notes Window)**:
+  - `src/notes.html|css|ts`: rich `contenteditable` toolbar (Bold, Italic, Underline, Inline code, Bullet/Numbered list, Quote, Code block, Font size `A-`/`A+`, Font family, **Mirror dimension** `scale(-1, -1)`, **Play** via Kokoro-82M), DOM sanitizer, autosave to `%APPDATA%/MiniJarvis/notes/notes.json`, recent-notes selector, Copy Rich, Copy Plain, Send to App, Clear + Undo.
+- **M7 (Kokoro-82M TTS)**:
+  - `src-tauri/crates/ai/src/local_models.rs`: `KokoroTtsEngine` (`ort` + `loqui-g2p` + `kokoro_vocab.json`, sentence chunking, text normalizer).
+  - `src-tauri/crates/audio/src/lib.rs`: `play_pcm_24k_mono` with instant cancel support.
+  - `src-tauri/src/main.rs` + `src/panel.html|ts` + `src/settings.html|ts`: `speak_text`, `stop_speaking`, `download_local_models`, `auto_speak_responses`, idle model unload.
+- Verified on Windows CI run `47658091016` (`cargo clippy -- -D warnings` clean, 17 unit tests passed, `tauri build --no-bundle` succeeded). Uploaded `mini-jarvis.exe` to `dev-latest`.

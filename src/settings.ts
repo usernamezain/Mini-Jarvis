@@ -1,11 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 
 interface SettingsState {
-  active_provider: "gemini" | "groq";
+  active_provider: "gemini";
   gemini_model: string;
-  groq_model: string;
   has_gemini_key: boolean;
-  has_groq_key: boolean;
   dictate_hotkey: string;
   ask_hotkey: string;
   do_hotkey: string;
@@ -20,13 +18,9 @@ interface SettingsState {
   conflicts: string[];
 }
 
-const providerSel = document.getElementById("provider-select") as HTMLSelectElement;
 const gemModelIn = document.getElementById("gemini-model") as HTMLInputElement;
-const groqModelIn = document.getElementById("groq-model") as HTMLInputElement;
 const gemKeyIn = document.getElementById("gemini-key") as HTMLInputElement;
-const groqKeyIn = document.getElementById("groq-key") as HTMLInputElement;
 const gemBadge = document.getElementById("gem-badge") as HTMLElement;
-const groqBadge = document.getElementById("groq-badge") as HTMLElement;
 const scDictate = document.getElementById("sc-dictate") as HTMLInputElement;
 const scAsk = document.getElementById("sc-ask") as HTMLInputElement;
 const scDo = document.getElementById("sc-do") as HTMLInputElement;
@@ -44,13 +38,9 @@ const modelsStatus = document.getElementById("models-status") as HTMLSpanElement
 const saveStatus = document.getElementById("save-status") as HTMLSpanElement;
 
 function applyState(s: SettingsState): void {
-  providerSel.value = s.active_provider;
   gemModelIn.value = s.gemini_model;
-  groqModelIn.value = s.groq_model;
   gemBadge.textContent = s.has_gemini_key ? "Stored" : "Not set";
   gemBadge.classList.toggle("ok", s.has_gemini_key);
-  groqBadge.textContent = s.has_groq_key ? "Stored" : "Not set";
-  groqBadge.classList.toggle("ok", s.has_groq_key);
   scDictate.value = s.dictate_hotkey;
   scAsk.value = s.ask_hotkey;
   scDo.value = s.do_hotkey;
@@ -83,10 +73,6 @@ document.getElementById("save-keys-btn")?.addEventListener("click", async () => 
       await invoke("save_api_key", { provider: "gemini", key: gemKeyIn.value.trim() });
       gemKeyIn.value = "";
     }
-    if (groqKeyIn.value.trim()) {
-      await invoke("save_api_key", { provider: "groq", key: groqKeyIn.value.trim() });
-      groqKeyIn.value = "";
-    }
     const next = await invoke<SettingsState>("settings_ready");
     applyState(next);
     keysStatus.textContent = "Saved to Credential Manager";
@@ -107,9 +93,8 @@ document.getElementById("save-settings-btn")?.addEventListener("click", async ()
       .filter(Boolean);
     const updated = await invoke<SettingsState>("save_settings", {
       payload: {
-        active_provider: providerSel.value,
+        active_provider: "gemini",
         gemini_model: gemModelIn.value.trim(),
-        groq_model: groqModelIn.value.trim(),
         dictate_hotkey: scDictate.value.trim(),
         ask_hotkey: scAsk.value.trim(),
         do_hotkey: scDo.value.trim(),

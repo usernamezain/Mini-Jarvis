@@ -73,7 +73,6 @@ struct PanelSnapshot {
     messages: Vec<ChatMessage>,
     streaming: bool,
     gemini_configured: bool,
-    groq_configured: bool,
     dock_edge: DockEdge,
     muted: bool,
     result: Option<ResultCardSnapshot>,
@@ -99,7 +98,6 @@ struct ResultErrorPayload {
 #[derive(Debug, Clone, Serialize)]
 struct KeyStatus {
     gemini_configured: bool,
-    groq_configured: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -199,9 +197,7 @@ struct ListeningStatePayload {
 struct SettingsSnapshot {
     active_provider: String,
     gemini_model: String,
-    groq_model: String,
     has_gemini_key: bool,
-    has_groq_key: bool,
     dictate_hotkey: String,
     ask_hotkey: String,
     do_hotkey: String,
@@ -220,7 +216,6 @@ struct SettingsSnapshot {
 struct SaveSettingsPayload {
     active_provider: String,
     gemini_model: String,
-    groq_model: String,
     dictate_hotkey: String,
     ask_hotkey: String,
     do_hotkey: String,
@@ -896,9 +891,7 @@ fn build_settings_snapshot(cfg: &AppConfig) -> SettingsSnapshot {
     SettingsSnapshot {
         active_provider: cfg.active_provider.clone(),
         gemini_model: cfg.gemini_model.clone(),
-        groq_model: cfg.groq_model.clone(),
         has_gemini_key: has_api_key("gemini"),
-        has_groq_key: has_api_key("groq"),
         dictate_hotkey: cfg.dictate_hotkey.clone(),
         ask_hotkey: cfg.ask_hotkey.clone(),
         do_hotkey: cfg.do_hotkey.clone(),
@@ -963,7 +956,6 @@ fn save_settings(
         let mut guard = state.config.lock().map_err(|_| "config lock poisoned")?;
         guard.active_provider = payload.active_provider;
         guard.gemini_model = payload.gemini_model;
-        guard.groq_model = payload.groq_model;
         guard.dictate_hotkey = payload.dictate_hotkey;
         guard.ask_hotkey = payload.ask_hotkey;
         guard.do_hotkey = payload.do_hotkey;
@@ -1240,7 +1232,6 @@ fn get_panel_state(state: tauri::State<'_, AppState>) -> Result<PanelSnapshot, S
         messages: p.messages.clone(),
         streaming: p.streaming,
         gemini_configured: has_api_key("gemini"),
-        groq_configured: has_api_key("groq"),
         dock_edge: cfg.dock_edge,
         muted: cfg.muted,
         result: p.result.clone(),
@@ -1583,7 +1574,6 @@ fn save_api_key(
     set_api_key(provider.as_str(), &key).map_err(|e| e.to_string())?;
     Ok(KeyStatus {
         gemini_configured: has_api_key("gemini"),
-        groq_configured: has_api_key("groq"),
     })
 }
 

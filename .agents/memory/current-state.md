@@ -1,5 +1,5 @@
-Milestone: M4 (STEP 3) | Status: GATE — WAITING FOR USER "next"
-Last action: Completed M4 real typing injection (type_into_window_with_delay, configurable typing_delay_ms, target validity/elevation/password guards) + compact Ask/Do floating popup (360x300, no Settings button inside, animated loading shimmer + Type/Copy/Speak actions) + Theme & Kokoro-82M voice settings in Settings. Verified on CI run 47655735204 (13 tests passed, clippy clean, dev-latest uploaded).
-Next action: Wait for user "next" to start STEP 4 (M6 Whisper STT wired into Dictate).
-Blockers: Fresh M4 process-tree memory not measured locally while prior Mini Jarvis PID 19224 is running.
-Waiting on user: "next"
+Milestone: M6 + R2 + M7 (STEPS 4, 5, 6) | Status: COMPLETE — READY FOR USER TESTING & UI POLISH
+Last action: Completed M6 (real Whisper STT + cpal WASAPI mic + VAD), R2 (rich Notes window with mirror dimension, autosave, recent notes, copy rich/plain, send to app, Kokoro Play), and M7 (Kokoro-82M ONNX TTS + 24kHz cpal playback + Speak/auto-speak + model manager). Verified on CI run 47658091016 (17 tests passed, clippy clean, dev-latest uploaded).
+Next action: User tests downloaded mini-jarvis.exe, then UI polish pass + M5/M8/M9 when user says "next".
+Blockers: Real microphone/latency measurements (3s/10s/30s) and Kokoro onnxruntime.dll runtime check require user's local desktop testing.
+Waiting on user: Testing feedback & "next"

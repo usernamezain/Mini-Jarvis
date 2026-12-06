@@ -288,6 +288,24 @@ Format: `YYYY-MM-DD | new ID | milestone | description | reason`
 2026-12-06 | R2-A6 | R2 | Play button reads the note aloud through M7 TTS; disabled with a tooltip until M7 is done | TTS dependency
 2026-12-06 | R1 | STARTED | User clarified mirror dimension and said "continue the next step" | Build R1 interaction rework (menu, listening, compact ask, settings, stubbed dictation)
 
+2026-12-06 | S1-A1 | S1 | Live dictation: text is typed while the user speaks. Targets, to be measured and reported honestly: first words visible within 1.0 s of speech start, typing lag behind speech under 1.0 s | User: speak and it writes
+2026-12-06 | S1-A2 | S1 | Engine chosen by benchmark on this machine with the user's own voice recordings. Candidates: whisper.cpp in short pause-delimited chunks, sherpa-onnx streaming transducer, opt-in cloud (Groq hosted Whisper). Result recorded in DECISIONS.md | Speed and accuracy trade-off is machine and voice dependent
+2026-12-06 | S1-A3 | S1 | Commit policy: type only words that are final or stable across consecutive decodes. Never rewrite or backspace into text already committed. Flush the tail immediately on stop | Prevents flicker and corrupted fields
+2026-12-06 | S1-A4 | S1 | Live mode has no "transcribing" wait state. Shortcut or Esc stops. The listening window shows the live text and the target app name | Screenshot problem
+2026-12-06 | S1-A5 | S1 | Optional "Accurate mode" setting (Whisper after a pause) only if the benchmark shows it is worth it | Accuracy option
+2026-12-06 | P1-A1 | P1 | Answer popup anchored near the selected region for capture asks, near the mascot or caret for voice and ask-bar asks. Always inside the monitor work area. No right-side panel | User vision
+2026-12-06 | P1-A2 | P1 | Pop-in from the anchor: opacity 0 to 1, scale .92 to 1, translateY 8px to 0, 350-450 ms spring cubic-bezier(.34,1.56,.64,1). Close reverses in 200 ms. Never takes focus. Esc closes. Draggable header. Copy, Type, Speak actions | Smooth popup
+2026-12-06 | P1-A3 | P1 | Loading: mascot "thinking" animation (eyes scan, ring pulse, 1.2 s loop) plus shimmer skeleton in the popup, then streamed text with caret. Error state with retry | Loading animation
+2026-12-06 | P1-A4 | P1 | Markdown rendering: escape HTML first, then render headings, bold, italic, lists, inline code, code blocks. "##" never shows. Plain copy and typed output strip Markdown. System prompt asks for concise answers and no headings | Raw "##" in responses
+2026-12-06 | P1-A5 | P1 | Mascot states: idle, hover, listening, thinking, speaking, success, error. 250-400 ms spring transitions, no layout jumps | Mascot feedback
+2026-12-06 | P1-A6 | P1 | Animations are CSS transform and opacity only. Verify with a performance trace that popup pop-in and streaming do not drop frames | Smoothness
+2026-12-06 | P1-A7 | P1 | Assistant name is Pokey in UI copy and in the system prompt | User naming
+2026-12-06 | M5-A6 | M5 | app.close resolves the exact app the user names. Never "close all". Protected deny-list: explorer, system processes, security software, Pokey itself. Graceful WM_CLOSE only. Voice-triggered closes ask for confirmation by default, with a per-app "always allow" option. Force-kill stays a separate explicit confirmation | User: close only what I ask
+2026-12-06 | M5-A7 | M5 | App resolution with AI: spoken name matched against the installed-app index (Start Menu, App Paths, UWP). The model picks or asks when ambiguous. "open notepad" opens Windows Notepad. "new note" opens Pokey's Notes window | Open apps by voice
+2026-12-06 | M8-A6 | M8 | compose.write tool: the model drafts an email or message, typed into the focused field or Notes. Never presses Send, never submits a form | Auto-write
+2026-12-06 | W1-A1 | W1 | Wake phrase "Hey Pokey": opt-in, default OFF, local detection only, visible mic indicator, no audio stored or uploaded. After wake, listen with streaming STT, endpoint on silence, then run the tool flow | Voice commands
+2026-12-06 | W1-A2 | W1 | Engine benchmark: sherpa-onnx open-vocabulary keyword spotting, openWakeWord with a custom-trained model, Porcupine (check license and access-key terms). Report false accepts per hour, miss rate on the user's voice, idle CPU, memory. Record the idle-CPU budget with wake word ON in DECISIONS.md | Always-on mic cost
+
 ## 12. Corrections (append only)
 
 Format: `YYYY-MM-DD | item ID | what was wrong | corrected statement`
@@ -302,3 +320,8 @@ Format: `YYYY-MM-DD | item ID | what was wrong | corrected statement`
 2026-12-06 | M6 | DONE | Local Whisper STT (whisper-rs) + WASAPI mic capture (cpal) + VAD wired into Dictate | User requested steps 4-6
 2026-12-06 | R2 | DONE | Rich Notes window (toolbar, mirror dimension, autosave, recent notes, copy rich/plain, send to app, TTS play) | User requested steps 4-6
 2026-12-06 | M7 | DONE | Local Kokoro-82M ONNX TTS + 24kHz cpal playback + idle model unload + Speak/auto-speak wiring | User requested steps 4-6
+2026-12-06 | M6-A2 | Dictation transcribed after the user stopped | Superseded by S1-A1: text is typed live while speaking
+2026-12-06 | R1-A6 | Answers appeared in a side panel | Superseded by P1-A1: answers appear in a popup anchored where the user asked
+2026-12-06 | M5-A2 | app.close limited to an allow-list | Superseded by M5-A6: exact-match close of the app the user names, protected deny-list, graceful close only, confirmation on voice-triggered closes by default
+2026-12-06 | ORDER | Remaining order was M5, R2, M7, M8, M9 | Superseded order: S1, P1, M5-A6/A7, M8, W1, then remaining R2, M7, M9
+2026-12-06 | GROQ | Groq provider and API key setup were included | Removed Groq across the entire application per user request; Gemini-only cloud provider

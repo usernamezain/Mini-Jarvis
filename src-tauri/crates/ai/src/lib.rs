@@ -1,4 +1,4 @@
-//! Local ML inference (Whisper STT, Kokoro TTS) and cloud LLM providers (Gemini, Groq).
+//! Local ML inference (Whisper STT, Kokoro TTS) and cloud LLM provider (Gemini).
 
 pub mod local_models;
 
@@ -14,28 +14,23 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::watch;
 
-/// Supported cloud LLM providers (BYOK).
+/// Supported cloud LLM provider (BYOK).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum LlmProvider {
     #[default]
     Gemini,
-    Groq,
 }
 
 impl LlmProvider {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Gemini => "gemini",
-            Self::Groq => "groq",
         }
     }
 
-    pub fn from_str_lossy(s: &str) -> Self {
-        match s {
-            "groq" => Self::Groq,
-            _ => Self::Gemini,
-        }
+    pub fn from_str_lossy(_s: &str) -> Self {
+        Self::Gemini
     }
 }
 
@@ -352,27 +347,6 @@ fn build_request(
                 json!({ "contents": contents }),
             )
         }
-        LlmProvider::Groq => {
-            let messages: Vec<Value> = turns
-                .iter()
-                .map(|t| {
-                    let role = match t.role {
-                        ChatRole::User => "user",
-                        ChatRole::Assistant => "assistant",
-                    };
-                    json!({ "role": role, "content": t.text })
-                })
-                .collect();
-            (
-                "https://api.groq.com/openai/v1/chat/completions".to_string(),
-                vec![("Authorization".to_string(), format!("Bearer {api_key}"))],
-                json!({
-                    "model": "llama-3.1-8b-instant",
-                    "stream": true,
-                    "messages": messages
-                }),
-            )
-        }
     }
 }
 
@@ -392,21 +366,6 @@ fn build_vision_request(
                     "parts": [
                         { "inline_data": { "mime_type": "image/jpeg", "data": jpeg_b64 } },
                         { "text": prompt }
-                    ]
-                }]
-            }),
-        ),
-        LlmProvider::Groq => (
-            "https://api.groq.com/openai/v1/chat/completions".to_string(),
-            vec![("Authorization".to_string(), format!("Bearer {api_key}"))],
-            json!({
-                "model": "meta-llama/llama-4-scout-17b-16e-instruct",
-                "stream": true,
-                "messages": [{
-                    "role": "user",
-                    "content": [
-                        { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{jpeg_b64}") } },
-                        { "type": "text", "text": prompt }
                     ]
                 }]
             }),
@@ -437,10 +396,6 @@ fn parse_sse_line(provider: LlmProvider, line: &str) -> Result<Option<String>, A
     let delta = match provider {
         LlmProvider::Gemini => val
             .pointer("/candidates/0/content/parts/0/text")
-            .and_then(Value::as_str)
-            .map(ToString::to_string),
-        LlmProvider::Groq => val
-            .pointer("/choices/0/delta/content")
             .and_then(Value::as_str)
             .map(ToString::to_string),
     };
@@ -533,29 +488,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn streams_groq_sse_chunks_and_done() {
-        let transport = MockTransport {
-            result: Ok(vec![
-                Ok(Bytes::from(
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"43.2\"}}]}\n",
-                )),
-                Ok(Bytes::from(
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"0\"}}]}\ndata: [DONE]\n",
-                )),
-            ]),
-        };
-        let (_tx, rx) = watch::channel(false);
-        let turns = vec![ChatTurn {
-            role: ChatRole::User,
-            text: "18% of 240".into(),
-        }];
-        let full = stream_chat(&transport, LlmProvider::Groq, "gsk-test", &turns, rx, |_| {})
-            .await
-            .expect("groq stream succeeds");
-        assert_eq!(full, "43.20");
-    }
-
-    #[tokio::test]
     async fn maps_error_states_and_cancellation() {
         let turns = vec![ChatTurn {
             role: ChatRole::User,
@@ -580,7 +512,7 @@ mod tests {
             &MockTransport {
                 result: Err(AiError::RateLimited),
             },
-            LlmProvider::Groq,
+            LlmProvider::Gemini,
             "key",
             &turns,
             rx,

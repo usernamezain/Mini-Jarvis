@@ -18,36 +18,17 @@
 
       <div class="settings-scroll">
         <section class="group">
-          <h2>AI Provider &amp; Models</h2>
-          <label class="field">
-            <span>Active Provider</span>
-            <select id="provider-select">
-              <option value="gemini">Gemini</option>
-              <option value="groq">Groq</option>
-            </select>
-          </label>
+          <h2>AI Model &amp; API Key (Gemini)</h2>
           <label class="field">
             <span>Gemini Model</span>
             <input id="gemini-model" type="text" placeholder="gemini-3.5-flash-lite" />
           </label>
           <label class="field">
-            <span>Groq Model</span>
-            <input id="groq-model" type="text" placeholder="llama-3.1-8b-instant" />
-          </label>
-        </section>
-
-        <section class="group">
-          <h2>API Keys (Windows Credential Manager)</h2>
-          <label class="field">
             <span>Gemini API Key <em class="badge" id="gem-badge">Not set</em></span>
             <input id="gemini-key" type="password" placeholder="AIza..." autocomplete="off" />
           </label>
-          <label class="field">
-            <span>Groq API Key <em class="badge" id="groq-badge">Not set</em></span>
-            <input id="groq-key" type="password" placeholder="gsk_..." autocomplete="off" />
-          </label>
           <div class="row-actions">
-            <button class="btn-secondary" id="save-keys-btn" type="button">Save Keys</button>
+            <button class="btn-secondary" id="save-keys-btn" type="button">Save Key</button>
             <span class="status-msg" id="keys-status"></span>
           </div>
         </section>
