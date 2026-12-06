@@ -234,6 +234,13 @@ Statuses: `STARTED`, `IN PROGRESS`, `BLOCKED`, `DONE`, `SUPERSEDED`, `NOTE`.
 2026-12-06 | M0-A3 | DONE | https://github.com/usernamezain/Mini-Jarvis/actions/runs/47606874348 (20 WAVs + spike-results.log uploaded & downloaded to spike-output/) | User listens to spike WAVs and says "next" for M1
 2026-12-06 | M0 | DONE | User confirmed spike-output/*.wav working; M0-A1..M0-A8 all DONE on CI run 47606874348 | Wait for user to say "next" to start M1
 2026-12-06 | M1 | STARTED | User confirmed M1 start | Implement M1-A1..M1-A6 (mascot window, rcWork docking, CSS slide, tray, hotkey, config.json)
+2026-12-06 | M1-A1 | DONE | src-tauri/tauri.conf.json (transparent, borderless, alwaysOnTop, skipTaskbar, shadow=false, visible=false until mascot_ready) | User verifies M1-01 locally
+2026-12-06 | M1-A2 | DONE | src-tauri/crates/os_control/src/lib.rs (mascot_window_bounds + 2 unit tests passing on CI run 47629881916) | User verifies M1-03, M1-04 locally
+2026-12-06 | M1-A3 | DONE | src/mascot.css + src/mascot.ts + src-tauri/src/main.rs (GPU transform slide, Esc + Focused(false) dock) | User verifies M1-02 locally
+2026-12-06 | M1-A4 | DONE | src/mascot.css (bob 3.2s, blink 4s, prefers-reduced-motion) | User verifies M1-02, M1-07 locally
+2026-12-06 | M1-A5 | DONE | src-tauri/src/main.rs (TrayIconBuilder, CommandOrControl+Shift+Space hotkey, single-instance) | User verifies M1-05, M1-06 locally
+2026-12-06 | M1-A6 | DONE | src-tauri/crates/core/src/lib.rs (config.json load/save + unit test passing on CI run 47629881916) | User verifies persistence
+2026-12-06 | M1-A7 | NOTE | Measured idle tree: 308.01 MB WS / 127.54 MB Private across 7 processes (mini-jarvis.exe 19.82 MB + 6 msedgewebview2.exe) | Budget miss on WS (>150 MB); user decides WebView2 vs native layered window
 
 ## 11. Addenda: new items (append only)
 
