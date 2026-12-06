@@ -233,6 +233,7 @@ Statuses: `STARTED`, `IN PROGRESS`, `BLOCKED`, `DONE`, `SUPERSEDED`, `NOTE`.
 2026-12-06 | M0-A8 | DONE | https://github.com/usernamezain/Mini-Jarvis/actions/runs/47603684359 (success in 6m5s) | M0-A3
 2026-12-06 | M0-A3 | DONE | https://github.com/usernamezain/Mini-Jarvis/actions/runs/47606874348 (20 WAVs + spike-results.log uploaded & downloaded to spike-output/) | User listens to spike WAVs and says "next" for M1
 2026-12-06 | M0 | DONE | User confirmed spike-output/*.wav working; M0-A1..M0-A8 all DONE on CI run 47606874348 | Wait for user to say "next" to start M1
+2026-12-06 | M1 | STARTED | User confirmed M1 start | Implement M1-A1..M1-A6 (mascot window, rcWork docking, CSS slide, tray, hotkey, config.json)
 
 ## 11. Addenda: new items (append only)
 

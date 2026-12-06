@@ -57,13 +57,14 @@ jobs:
         working-directory: src-tauri
         run: cargo build --release
 
-      - name: Upload test logs & spike WAVs
+      - name: Upload test logs, binary & spike WAVs
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: ci-artifacts-default
           path: |
             src-tauri/test-results.log
+            src-tauri/target/release/mini-jarvis.exe
             **/*.wav
           if-no-files-found: ignore
 
