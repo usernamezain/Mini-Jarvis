@@ -204,9 +204,7 @@ struct ListeningStatePayload {
 struct SettingsSnapshot {
     active_provider: String,
     gemini_model: String,
-    groq_model: String,
     has_gemini_key: bool,
-    has_groq_key: bool,
     dictate_hotkey: String,
     ask_hotkey: String,
     do_hotkey: String,
@@ -1202,7 +1200,6 @@ fn save_settings(
         let mut guard = state.config.lock().map_err(|_| "config lock poisoned")?;
         guard.active_provider = payload.active_provider;
         guard.gemini_model = payload.gemini_model;
-        guard.groq_model = payload.groq_model;
         guard.dictate_hotkey = payload.dictate_hotkey;
         guard.ask_hotkey = payload.ask_hotkey;
         guard.do_hotkey = payload.do_hotkey;
