@@ -477,14 +477,14 @@ pub fn inspect_focused_element() -> FocusKind {
             if ctrl == UIA_EditControlTypeId || ctrl == UIA_DocumentControlTypeId {
                 return Ok(FocusKind::Editable);
             }
-            if let Ok(val_pat) = elem.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
-                if let Ok(ro) = val_pat.CurrentIsReadOnly() {
-                    return Ok(if ro.as_bool() {
-                        FocusKind::NonEditable
-                    } else {
-                        FocusKind::Editable
-                    });
-                }
+            if let Ok(val_pat) = elem.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                && let Ok(ro) = val_pat.CurrentIsReadOnly()
+            {
+                return Ok(if ro.as_bool() {
+                    FocusKind::NonEditable
+                } else {
+                    FocusKind::Editable
+                });
             }
             if elem.GetCurrentPattern(UIA_TextPatternId).is_ok()
                 && elem.CurrentIsKeyboardFocusable().map(|b| b.as_bool()).unwrap_or(false)
