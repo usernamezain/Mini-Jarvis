@@ -7,15 +7,66 @@
     <link rel="stylesheet" href="./panel.css" />
   </head>
   <body>
-    <main class="panel">
-      <header class="panel-header">
-        <span class="title">Mini Jarvis</span>
-        <span id="status" class="status">Ready</span>
+    <main class="col">
+      <header class="top">
+        <div class="seg" id="seg">
+          <i id="segi"></i>
+          <button type="button" data-provider="gemini" class="on">Gemini</button>
+          <button type="button" data-provider="groq">Groq</button>
+        </div>
+        <button id="gear-btn" class="b ib" type="button" data-m="gear" title="Settings &amp; API Keys" aria-label="Settings">
+          <svg class="i" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
+          </svg>
+        </button>
+        <button id="close-btn" class="b ib" type="button" data-m="x" title="Close (Esc)" aria-label="Close">
+          <svg class="i" viewBox="0 0 24 24">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
       </header>
-      <div id="messages" class="messages"></div>
-      <form id="prompt-form" class="prompt-form">
-        <input id="prompt-input" type="text" placeholder="Ask or command..." autocomplete="off" />
-      </form>
+
+      <section id="chat-view" class="view">
+        <div id="msgs" class="msgs"></div>
+        <form id="prompt-form" class="inp">
+          <input id="q" class="in" type="text" placeholder="Ask anything..." autocomplete="off" />
+          <button id="stop-btn" class="b w ib" type="button" hidden title="Cancel stream" aria-label="Cancel">
+            <svg class="i" viewBox="0 0 24 24">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+          <button id="snd" class="b p ib" type="submit" data-m="send" title="Send" aria-label="Send">
+            <svg class="i" viewBox="0 0 24 24">
+              <path d="M5 12h14M13 6l6 6-6 6" />
+            </svg>
+          </button>
+        </form>
+      </section>
+
+      <section id="settings-view" class="st" hidden>
+        <h5>API keys (stored in Windows Credential Manager)</h5>
+        <div class="fld">
+          <input id="key-gemini" class="in" type="password" placeholder="Paste Gemini API key" aria-label="Gemini key" />
+          <svg id="chk-gemini" class="i chk" viewBox="0 0 24 24" hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+        </div>
+        <div class="fld">
+          <input id="key-groq" class="in" type="password" placeholder="Paste Groq API key" aria-label="Groq key" />
+          <svg id="chk-groq" class="i chk" viewBox="0 0 24 24" hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+        </div>
+        <div class="row">
+          <button id="save-keys" class="b p" type="button">Save keys</button>
+          <button id="clear-chat" class="b" type="button">Clear chat</button>
+          <span id="key-status" class="st-note"></span>
+        </div>
+
+        <h5>Behavior</h5>
+        <label class="tg">
+          <span>Dock on right edge</span>
+          <input id="dock-right" type="checkbox" hidden checked />
+          <b class="sw"></b>
+        </label>
+      </section>
     </main>
     <script type="module" src="./panel.ts"></script>
   </body>

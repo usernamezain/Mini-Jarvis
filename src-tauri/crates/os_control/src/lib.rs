@@ -131,6 +131,40 @@ pub fn mascot_window_bounds(
     }
 }
 
+/// Computes physical window bounds for the `panel` adjacent to `mascot_rect`, clamped inside `work`.
+pub fn panel_window_bounds(
+    work: &MonitorWorkArea,
+    mascot_rect: &PhysicalRect,
+    edge: DockEdge,
+    logical_width: i32,
+    logical_height: i32,
+) -> PhysicalRect {
+    let scale = work.dpi.max(96) as f64 / 96.0;
+    let width = ((logical_width as f64) * scale)
+        .round()
+        .clamp(1.0, work.width() as f64) as i32;
+    let height = ((logical_height as f64) * scale)
+        .round()
+        .clamp(1.0, work.height() as f64) as i32;
+    let gap = (12.0 * scale).round() as i32;
+
+    let x = match edge {
+        DockEdge::Right => (work.right - width - gap).max(work.left),
+        DockEdge::Left => (work.left + gap).min((work.right - width).max(work.left)),
+    };
+
+    let mascot_center_y = mascot_rect.y + mascot_rect.height / 2;
+    let ideal_y = mascot_center_y - height / 2;
+    let y = ideal_y.clamp(work.top, (work.bottom - height).max(work.top));
+
+    PhysicalRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,5 +202,20 @@ mod tests {
         let r = mascot_window_bounds(&right_mon, DockEdge::Left, 0.0, 280, 140);
         assert_eq!(r.x, 1920);
         assert_eq!(r.y, 0);
+    }
+
+    #[test]
+    fn panel_fits_inside_work_area_on_both_edges() {
+        let work = MonitorWorkArea {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+            dpi: 144,
+        };
+        let mas = mascot_window_bounds(&work, DockEdge::Right, 0.5, 280, 140);
+        let p = panel_window_bounds(&work, &mas, DockEdge::Right, 380, 560);
+        assert!(p.x >= work.left && p.x + p.width <= work.right);
+        assert!(p.y >= work.top && p.y + p.height <= work.bottom);
     }
 }

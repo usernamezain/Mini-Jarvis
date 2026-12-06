@@ -241,6 +241,8 @@ Statuses: `STARTED`, `IN PROGRESS`, `BLOCKED`, `DONE`, `SUPERSEDED`, `NOTE`.
 2026-12-06 | M1-A5 | DONE | src-tauri/src/main.rs (TrayIconBuilder, CommandOrControl+Shift+Space hotkey, single-instance) | User verifies M1-05, M1-06 locally
 2026-12-06 | M1-A6 | DONE | src-tauri/crates/core/src/lib.rs (config.json load/save + unit test passing on CI run 47629881916) | User verifies persistence
 2026-12-06 | M1-A7 | NOTE | Measured idle tree: 308.01 MB WS / 127.54 MB Private across 7 processes (mini-jarvis.exe 19.82 MB + 6 msedgewebview2.exe) | Budget miss on WS (>150 MB); user decides WebView2 vs native layered window
+2026-12-06 | M1 | DONE | User chose Option A (keep WebView2 mascot, 127.54 MB private commit); CI run 47629881916 green | Start M2
+2026-12-06 | M2 | STARTED | User said "next" | Implement M2-A1..M2-A7 (lazy panel, Rust chat state, Gemini/Groq SSE, keyring, mockable HTTP)
 
 ## 11. Addenda: new items (append only)
 

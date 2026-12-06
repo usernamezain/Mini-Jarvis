@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+const KEYRING_SERVICE: &str = "com.minijarvis.app";
+
 /// Shared error type across Mini Jarvis backend crates.
 #[derive(Debug, Error)]
 pub enum CoreError {
@@ -13,6 +15,8 @@ pub enum CoreError {
     Io(#[from] std::io::Error),
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("credential store error: {0}")]
+    Keyring(String),
 }
 
 /// Screen edge where the half-docked mascot rests.
@@ -31,6 +35,7 @@ pub struct AppConfig {
     pub dock_edge: DockEdge,
     pub vertical_ratio: f64,
     pub muted: bool,
+    pub active_provider: String,
     pub toggle_hotkey: String,
     pub panel_idle_destroy_secs: u64,
     pub model_idle_unload_secs: u64,
@@ -42,6 +47,7 @@ impl Default for AppConfig {
             dock_edge: DockEdge::Right,
             vertical_ratio: 0.5,
             muted: false,
+            active_provider: "gemini".to_string(),
             toggle_hotkey: "CommandOrControl+Shift+Space".to_string(),
             panel_idle_destroy_secs: 60,
             model_idle_unload_secs: 120,
@@ -50,12 +56,15 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// Clamps configurable ratios to safe bounds.
+    /// Clamps configurable ratios and provider names to safe bounds.
     pub fn sanitized(mut self) -> Self {
         if !self.vertical_ratio.is_finite() {
             self.vertical_ratio = 0.5;
         }
         self.vertical_ratio = self.vertical_ratio.clamp(0.0, 1.0);
+        if self.active_provider != "gemini" && self.active_provider != "groq" {
+            self.active_provider = "gemini".to_string();
+        }
         self
     }
 }
@@ -99,6 +108,57 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), CoreError> {
     Ok(())
 }
 
+fn keyring_account(provider: &str) -> Result<&'static str, CoreError> {
+    match provider {
+        "gemini" => Ok("gemini_api_key"),
+        "groq" => Ok("groq_api_key"),
+        other => Err(CoreError::Config(format!("unknown provider: {other}"))),
+    }
+}
+
+/// Stores an API key in Windows Credential Manager (never logged or written to disk).
+pub fn set_api_key(provider: &str, key: &str) -> Result<(), CoreError> {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return delete_api_key(provider);
+    }
+    let account = keyring_account(provider)?;
+    let entry =
+        keyring::Entry::new(KEYRING_SERVICE, account).map_err(|e| CoreError::Keyring(e.to_string()))?;
+    entry
+        .set_password(trimmed)
+        .map_err(|e| CoreError::Keyring(e.to_string()))
+}
+
+/// Retrieves an API key from Windows Credential Manager (Rust-side only; never send to frontend).
+pub fn get_api_key(provider: &str) -> Result<Option<String>, CoreError> {
+    let account = keyring_account(provider)?;
+    let entry =
+        keyring::Entry::new(KEYRING_SERVICE, account).map_err(|e| CoreError::Keyring(e.to_string()))?;
+    match entry.get_password() {
+        Ok(pw) if !pw.trim().is_empty() => Ok(Some(pw)),
+        Ok(_) => Ok(None),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(CoreError::Keyring(e.to_string())),
+    }
+}
+
+/// Returns `true` if a non-empty key is stored in Windows Credential Manager for `provider`.
+pub fn has_api_key(provider: &str) -> bool {
+    matches!(get_api_key(provider), Ok(Some(_)))
+}
+
+/// Removes a stored API key from Windows Credential Manager.
+pub fn delete_api_key(provider: &str) -> Result<(), CoreError> {
+    let account = keyring_account(provider)?;
+    let entry =
+        keyring::Entry::new(KEYRING_SERVICE, account).map_err(|e| CoreError::Keyring(e.to_string()))?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(CoreError::Keyring(e.to_string())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,11 +172,13 @@ mod tests {
         let def = load_config_from(&path).expect("missing file yields default");
         assert_eq!(def.dock_edge, DockEdge::Right);
         assert_eq!(def.vertical_ratio, 0.5);
+        assert_eq!(def.active_provider, "gemini");
 
         let custom = AppConfig {
             dock_edge: DockEdge::Left,
             vertical_ratio: 1.75,
             muted: true,
+            active_provider: "invalid".to_string(),
             ..AppConfig::default()
         };
         save_config_to(&path, &custom).expect("save succeeds");
@@ -124,7 +186,14 @@ mod tests {
         assert_eq!(loaded.dock_edge, DockEdge::Left);
         assert_eq!(loaded.vertical_ratio, 1.0);
         assert!(loaded.muted);
+        assert_eq!(loaded.active_provider, "gemini");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_unknown_keyring_provider() {
+        assert!(set_api_key("openai", "sk-test").is_err());
+        assert!(!has_api_key("openai"));
     }
 }

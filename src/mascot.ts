@@ -15,14 +15,17 @@ function setDockEdge(edge: "left" | "right"): void {
 }
 
 mas?.addEventListener("click", () => {
-  const next = !(slot?.classList.contains("out") ?? false);
-  setSlideOut(next);
+  void invoke("toggle_panel");
 });
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     setSlideOut(false);
   }
+});
+
+void listen("mascot:open", () => {
+  setSlideOut(true);
 });
 
 void listen("mascot:toggle", () => {

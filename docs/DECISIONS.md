@@ -125,3 +125,7 @@ The `src-tauri` workspace is split into focused crates to enforce separation of 
 - **`loqui-kokoro` (`0.4.0`)**: Hard-pins `ort =2.0.0-rc.13` with an exact `=` constraint, preventing workspace `ort` upgrades, though its companion `loqui-g2p` crate is a strong GPL-free English G2P candidate (evaluated in the M0 G2P spike).
 - **`tts-rs`**: Has no published release on crates.io (`crate tts-rs does not have a version 0.0.0` returned by the crates.io API).
 
+### 1i. Mascot Idle Memory Budget (M1 Decision)
+- **Decision (Option A)**: Keep the WebView2 `mascot` window (`127.54 MB` total private commit across `mini-jarvis.exe` + 6 `msedgewebview2.exe` children; `308.01 MB` shared working set) rather than rewriting the mascot as a native Win32 layered window.
+- **Reasoning**: Private commit (`127.54 MB`) is under 150 MB, and keeping a single WebView2 renderer stack avoids maintaining a separate Direct2D/GDI animation path while `panel` and `overlay` remain lazily created and destroyed.
+

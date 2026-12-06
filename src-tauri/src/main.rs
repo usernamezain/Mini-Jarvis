@@ -1,19 +1,102 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use mini_jarvis_core::{config_path, load_config_from, save_config_to, AppConfig, DockEdge};
-use mini_jarvis_os_control::{mascot_window_bounds, primary_work_area};
-use std::sync::Mutex;
+use mini_jarvis_ai::{
+    stream_chat, AiErrorKind, ChatRole, ChatTurn, LlmProvider, ReqwestTransport,
+};
+use mini_jarvis_core::{
+    config_path, get_api_key, has_api_key, load_config_from, save_config_to, set_api_key,
+    AppConfig, DockEdge,
+};
+use mini_jarvis_os_control::{mascot_window_bounds, panel_window_bounds, primary_work_area};
+use serde::Serialize;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
+};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tokio::sync::watch;
 
 const MASCOT_LOGICAL_W: i32 = 280;
 const MASCOT_LOGICAL_H: i32 = 140;
+const PANEL_LOGICAL_W: i32 = 380;
+const PANEL_LOGICAL_H: i32 = 560;
+
+#[derive(Debug, Clone, Serialize)]
+struct ChatMessage {
+    id: u64,
+    role: ChatRole,
+    text: String,
+    error: Option<AiErrorKind>,
+    error_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PanelSnapshot {
+    provider: LlmProvider,
+    messages: Vec<ChatMessage>,
+    streaming: bool,
+    gemini_configured: bool,
+    groq_configured: bool,
+    dock_edge: DockEdge,
+    muted: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct KeyStatus {
+    gemini_configured: bool,
+    groq_configured: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct StreamTokenPayload {
+    id: u64,
+    delta: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct StreamErrorPayload {
+    id: u64,
+    kind: AiErrorKind,
+    message: String,
+}
+
+struct PanelState {
+    next_id: u64,
+    messages: Vec<ChatMessage>,
+    provider: LlmProvider,
+    streaming: bool,
+    cancel_tx: Option<watch::Sender<bool>>,
+    last_activity: Instant,
+    open_settings_on_mount: bool,
+}
+
+impl PanelState {
+    fn new(provider: LlmProvider) -> Self {
+        Self {
+            next_id: 1,
+            messages: Vec::new(),
+            provider,
+            streaming: false,
+            cancel_tx: None,
+            last_activity: Instant::now(),
+            open_settings_on_mount: false,
+        }
+    }
+
+    fn touch(&mut self) {
+        self.last_activity = Instant::now();
+    }
+}
 
 struct AppState {
     config: Mutex<AppConfig>,
+    panel: Arc<Mutex<PanelState>>,
+    transport: ReqwestTransport,
 }
 
 fn position_mascot(app: &tauri::AppHandle, cfg: &AppConfig) {
@@ -32,11 +115,73 @@ fn position_mascot(app: &tauri::AppHandle, cfg: &AppConfig) {
     let _ = win.set_position(PhysicalPosition::new(rect.x, rect.y));
 }
 
-fn toggle_mascot_overlay(app: &tauri::AppHandle) {
-    if let Some(win) = app.get_webview_window("mascot") {
-        let _ = win.show();
-        let _ = win.set_focus();
-        let _ = win.emit("mascot:toggle", ());
+fn position_panel(app: &tauri::AppHandle, cfg: &AppConfig) {
+    let Some(panel) = app.get_webview_window("panel") else {
+        return;
+    };
+    let work = primary_work_area();
+    let mas = mascot_window_bounds(
+        &work,
+        cfg.dock_edge,
+        cfg.vertical_ratio,
+        MASCOT_LOGICAL_W,
+        MASCOT_LOGICAL_H,
+    );
+    let rect = panel_window_bounds(
+        &work,
+        &mas,
+        cfg.dock_edge,
+        PANEL_LOGICAL_W,
+        PANEL_LOGICAL_H,
+    );
+    let _ = panel.set_size(PhysicalSize::new(rect.width as u32, rect.height as u32));
+    let _ = panel.set_position(PhysicalPosition::new(rect.x, rect.y));
+}
+
+fn open_or_focus_panel(app: &tauri::AppHandle, open_settings: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if let Ok(mut p) = state.panel.lock() {
+        p.touch();
+        p.open_settings_on_mount = open_settings;
+    }
+
+    if let Some(panel) = app.get_webview_window("panel") {
+        let cfg = state
+            .config
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        position_panel(app, &cfg);
+        let _ = panel.show();
+        let _ = panel.set_focus();
+        if open_settings {
+            let _ = panel.emit("panel:open-settings", ());
+        }
+        return Ok(());
+    }
+
+    WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
+        .title("Mini Jarvis")
+        .inner_size(PANEL_LOGICAL_W as f64, PANEL_LOGICAL_H as f64)
+        .visible(false)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+fn toggle_mascot_and_panel(app: &tauri::AppHandle) {
+    if let Some(panel) = app.get_webview_window("panel") {
+        let _ = panel.close();
+        let _ = app.emit_to("mascot", "mascot:dock", ());
+    } else {
+        let _ = app.emit_to("mascot", "mascot:open", ());
+        let _ = open_or_focus_panel(app, false);
     }
 }
 
@@ -44,7 +189,6 @@ fn toggle_mascot_overlay(app: &tauri::AppHandle) {
 fn health_check() -> String {
     let screen = mini_jarvis_os_control::primary_screen_size();
     let audio_ok = mini_jarvis_audio::pipeline_ready();
-    let _provider = mini_jarvis_ai::LlmProvider::default();
     format!("OK ({}x{}, audio={})", screen.width, screen.height, audio_ok)
 }
 
@@ -60,6 +204,27 @@ fn mascot_ready(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Doc
         let _ = win.show();
     }
     cfg.dock_edge
+}
+
+#[tauri::command]
+fn panel_ready(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> bool {
+    let cfg = state
+        .config
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    position_panel(&app, &cfg);
+    if let Some(win) = app.get_webview_window("panel") {
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+    let mut open_settings = false;
+    if let Ok(mut p) = state.panel.lock() {
+        p.touch();
+        open_settings = p.open_settings_on_mount;
+        p.open_settings_on_mount = false;
+    }
+    open_settings
 }
 
 #[tauri::command]
@@ -80,28 +245,337 @@ fn set_dock_config(
     };
     save_config_to(&config_path(), &updated).map_err(|e| e.to_string())?;
     position_mascot(&app, &updated);
+    position_panel(&app, &updated);
     let _ = app.emit_to("mascot", "mascot:dock-edge", updated.dock_edge);
     Ok(())
 }
 
 #[tauri::command]
 fn toggle_panel(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(panel) = app.get_webview_window("panel") {
-        panel.close().map_err(|e| e.to_string())?;
-        return Ok(());
+    toggle_mascot_and_panel(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn get_panel_state(state: tauri::State<'_, AppState>) -> Result<PanelSnapshot, String> {
+    let cfg = state
+        .config
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|_| "config lock poisoned")?;
+    let mut p = state.panel.lock().map_err(|_| "panel lock poisoned")?;
+    p.touch();
+    Ok(PanelSnapshot {
+        provider: p.provider,
+        messages: p.messages.clone(),
+        streaming: p.streaming,
+        gemini_configured: has_api_key("gemini"),
+        groq_configured: has_api_key("groq"),
+        dock_edge: cfg.dock_edge,
+        muted: cfg.muted,
+    })
+}
+
+#[tauri::command]
+fn set_provider(state: tauri::State<'_, AppState>, provider: LlmProvider) -> Result<(), String> {
+    if let Ok(mut p) = state.panel.lock() {
+        p.provider = provider;
+        p.touch();
+    }
+    let updated = {
+        let mut cfg = state.config.lock().map_err(|_| "config lock poisoned")?;
+        cfg.active_provider = provider.as_str().to_string();
+        cfg.clone()
+    };
+    save_config_to(&config_path(), &updated).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_api_key(
+    state: tauri::State<'_, AppState>,
+    provider: LlmProvider,
+    key: String,
+) -> Result<KeyStatus, String> {
+    if let Ok(mut p) = state.panel.lock() {
+        p.touch();
+    }
+    set_api_key(provider.as_str(), &key).map_err(|e| e.to_string())?;
+    Ok(KeyStatus {
+        gemini_configured: has_api_key("gemini"),
+        groq_configured: has_api_key("groq"),
+    })
+}
+
+#[tauri::command]
+fn cancel_chat_stream(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let mut p = state.panel.lock().map_err(|_| "panel lock poisoned")?;
+    p.touch();
+    if let Some(tx) = p.cancel_tx.take() {
+        let _ = tx.send(true);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_chat(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let mut p = state.panel.lock().map_err(|_| "panel lock poisoned")?;
+    p.touch();
+    if let Some(tx) = p.cancel_tx.take() {
+        let _ = tx.send(true);
+    }
+    p.streaming = false;
+    p.messages.clear();
+    Ok(())
+}
+
+#[tauri::command]
+fn send_chat_message(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    text: String,
+) -> Result<u64, String> {
+    let trimmed = text.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("message cannot be empty".into());
     }
 
-    WebviewWindowBuilder::new(&app, "panel", WebviewUrl::App("panel.html".into()))
-        .title("Mini Jarvis")
-        .inner_size(380.0, 480.0)
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .build()
-        .map_err(|e| e.to_string())?;
+    let (provider, assistant_id, turns, cancel_rx) = {
+        let mut p = state.panel.lock().map_err(|_| "panel lock poisoned")?;
+        if p.streaming {
+            return Err("already streaming a response".into());
+        }
+        p.touch();
+        let user_id = p.next_id;
+        p.next_id += 1;
+        p.messages.push(ChatMessage {
+            id: user_id,
+            role: ChatRole::User,
+            text: trimmed,
+            error: None,
+            error_message: None,
+        });
 
-    Ok(())
+        let assistant_id = p.next_id;
+        p.next_id += 1;
+        p.messages.push(ChatMessage {
+            id: assistant_id,
+            role: ChatRole::Assistant,
+            text: String::new(),
+            error: None,
+            error_message: None,
+        });
+
+        let turns: Vec<ChatTurn> = p
+            .messages
+            .iter()
+            .filter(|m| m.id != assistant_id && m.error.is_none() && !m.text.is_empty())
+            .map(|m| ChatTurn {
+                role: m.role,
+                text: m.text.clone(),
+            })
+            .collect();
+
+        let (tx, rx) = watch::channel(false);
+        p.streaming = true;
+        p.cancel_tx = Some(tx);
+        (p.provider, assistant_id, turns, rx)
+    };
+
+    spawn_stream_task(
+        app,
+        state.panel.clone(),
+        state.transport.clone(),
+        provider,
+        assistant_id,
+        turns,
+        cancel_rx,
+    );
+
+    Ok(assistant_id)
+}
+
+#[tauri::command]
+fn retry_last_message(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<u64, String> {
+    let (provider, assistant_id, turns, cancel_rx) = {
+        let mut p = state.panel.lock().map_err(|_| "panel lock poisoned")?;
+        if p.streaming {
+            return Err("already streaming a response".into());
+        }
+        p.touch();
+        if let Some(last) = p.messages.last_mut()
+            && last.role == ChatRole::Assistant
+        {
+            last.text.clear();
+            last.error = None;
+            last.error_message = None;
+        }
+        let assistant_id = if let Some(last) = p.messages.last()
+            && last.role == ChatRole::Assistant
+        {
+            last.id
+        } else {
+            let id = p.next_id;
+            p.next_id += 1;
+            p.messages.push(ChatMessage {
+                id,
+                role: ChatRole::Assistant,
+                text: String::new(),
+                error: None,
+                error_message: None,
+            });
+            id
+        };
+
+        let turns: Vec<ChatTurn> = p
+            .messages
+            .iter()
+            .filter(|m| m.id != assistant_id && m.error.is_none() && !m.text.is_empty())
+            .map(|m| ChatTurn {
+                role: m.role,
+                text: m.text.clone(),
+            })
+            .collect();
+
+        let (tx, rx) = watch::channel(false);
+        p.streaming = true;
+        p.cancel_tx = Some(tx);
+        (p.provider, assistant_id, turns, rx)
+    };
+
+    spawn_stream_task(
+        app,
+        state.panel.clone(),
+        state.transport.clone(),
+        provider,
+        assistant_id,
+        turns,
+        cancel_rx,
+    );
+
+    Ok(assistant_id)
+}
+
+fn spawn_stream_task(
+    app: tauri::AppHandle,
+    panel_state: Arc<Mutex<PanelState>>,
+    transport: ReqwestTransport,
+    provider: LlmProvider,
+    assistant_id: u64,
+    turns: Vec<ChatTurn>,
+    cancel_rx: watch::Receiver<bool>,
+) {
+    tauri::async_runtime::spawn(async move {
+        let key = match get_api_key(provider.as_str()) {
+            Ok(Some(k)) => k,
+            Ok(None) => String::new(),
+            Err(e) => {
+                finish_with_error(
+                    &app,
+                    &panel_state,
+                    assistant_id,
+                    AiErrorKind::InvalidKey,
+                    e.to_string(),
+                );
+                return;
+            }
+        };
+
+        let res = stream_chat(&transport, provider, &key, &turns, cancel_rx, |delta| {
+            if let Ok(mut p) = panel_state.lock() {
+                p.touch();
+                if let Some(msg) = p.messages.iter_mut().find(|m| m.id == assistant_id) {
+                    msg.text.push_str(delta);
+                }
+            }
+            let _ = app.emit_to(
+                "panel",
+                "panel:token",
+                StreamTokenPayload {
+                    id: assistant_id,
+                    delta: delta.to_string(),
+                },
+            );
+        })
+        .await;
+
+        match res {
+            Ok(_) => {
+                if let Ok(mut p) = panel_state.lock() {
+                    p.streaming = false;
+                    p.cancel_tx = None;
+                    p.touch();
+                }
+                let _ = app.emit_to("panel", "panel:done", assistant_id);
+            }
+            Err(err) => {
+                finish_with_error(
+                    &app,
+                    &panel_state,
+                    assistant_id,
+                    err.kind(),
+                    err.to_string(),
+                );
+            }
+        }
+    });
+}
+
+fn finish_with_error(
+    app: &tauri::AppHandle,
+    panel_state: &Arc<Mutex<PanelState>>,
+    assistant_id: u64,
+    kind: AiErrorKind,
+    message: String,
+) {
+    if let Ok(mut p) = panel_state.lock() {
+        p.streaming = false;
+        p.cancel_tx = None;
+        p.touch();
+        if let Some(msg) = p.messages.iter_mut().find(|m| m.id == assistant_id) {
+            msg.error = Some(kind);
+            msg.error_message = Some(message.clone());
+        }
+    }
+    let _ = app.emit_to(
+        "panel",
+        "panel:error",
+        StreamErrorPayload {
+            id: assistant_id,
+            kind,
+            message,
+        },
+    );
+}
+
+fn spawn_idle_panel_reaper(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            interval.tick().await;
+            let Some(panel) = app.get_webview_window("panel") else {
+                continue;
+            };
+            let state = app.state::<AppState>();
+            let idle_limit = state
+                .config
+                .lock()
+                .map(|c| c.panel_idle_destroy_secs)
+                .unwrap_or(60)
+                .max(10);
+            let should_close = state
+                .panel
+                .lock()
+                .map(|p| !p.streaming && p.last_activity.elapsed() >= Duration::from_secs(idle_limit))
+                .unwrap_or(false);
+            if should_close {
+                let _ = panel.close();
+                let _ = app.emit_to("mascot", "mascot:dock", ());
+            }
+        }
+    });
 }
 
 fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
@@ -110,7 +584,7 @@ fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
     let mute = CheckMenuItem::with_id(app, "mute", "Mute voice", true, initial_muted, None::<&str>)?;
     let dock_left = MenuItem::with_id(app, "dock_left", "Dock on left edge", true, None::<&str>)?;
     let dock_right = MenuItem::with_id(app, "dock_right", "Dock on right edge", true, None::<&str>)?;
-    let settings = MenuItem::with_id(app, "settings", "Settings (M2)", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
 
     let menu = Menu::with_items(
@@ -134,7 +608,11 @@ fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
         .tooltip("Mini Jarvis")
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
-            "open" => toggle_mascot_overlay(app),
+            "open" => toggle_mascot_and_panel(app),
+            "settings" => {
+                let _ = app.emit_to("mascot", "mascot:open", ());
+                let _ = open_or_focus_panel(app, true);
+            }
             "mute" => {
                 let state = app.state::<AppState>();
                 if let Ok(mut guard) = state.config.lock() {
@@ -154,6 +632,7 @@ fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
                     guard.dock_edge = edge;
                     let _ = save_config_to(&config_path(), &guard);
                     position_mascot(app, &guard);
+                    position_panel(app, &guard);
                     let _ = app.emit_to("mascot", "mascot:dock-edge", edge);
                 }
             }
@@ -167,7 +646,7 @@ fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
                 ..
             } = event
             {
-                toggle_mascot_overlay(tray.app_handle());
+                toggle_mascot_and_panel(tray.app_handle());
             }
         });
 
@@ -183,13 +662,16 @@ fn main() {
     let initial_cfg = load_config_from(&config_path()).unwrap_or_default();
     let initial_hotkey = initial_cfg.toggle_hotkey.clone();
     let initial_muted = initial_cfg.muted;
+    let initial_provider = LlmProvider::from_str_lossy(&initial_cfg.active_provider);
 
     tauri::Builder::default()
         .manage(AppState {
             config: Mutex::new(initial_cfg),
+            panel: Arc::new(Mutex::new(PanelState::new(initial_provider))),
+            transport: ReqwestTransport::new(),
         })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            toggle_mascot_overlay(app);
+            toggle_mascot_and_panel(app);
         }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -200,28 +682,44 @@ fn main() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
-                        toggle_mascot_overlay(app);
+                        toggle_mascot_and_panel(app);
                     }
                 })
                 .build(),
         )
         .on_window_event(|window, event| {
-            if window.label() == "mascot"
-                && matches!(event, WindowEvent::Focused(false))
-            {
-                let _ = window.emit("mascot:dock", ());
+            if window.label() == "panel" {
+                let state = window.app_handle().state::<AppState>();
+                if let Ok(mut p) = state.panel.lock() {
+                    p.touch();
+                }
+            }
+            if window.label() == "mascot" && matches!(event, WindowEvent::Focused(false)) {
+                let app = window.app_handle();
+                if app.get_webview_window("panel").is_none() {
+                    let _ = window.emit("mascot:dock", ());
+                }
             }
         })
         .setup(move |app| {
             setup_tray(app, initial_muted)?;
             let _ = app.global_shortcut().register(initial_hotkey.as_str());
+            spawn_idle_panel_reaper(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             health_check,
             mascot_ready,
+            panel_ready,
             set_dock_config,
-            toggle_panel
+            toggle_panel,
+            get_panel_state,
+            set_provider,
+            save_api_key,
+            send_chat_message,
+            cancel_chat_stream,
+            retry_last_message,
+            clear_chat,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mini Jarvis");
