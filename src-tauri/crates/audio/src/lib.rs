@@ -110,7 +110,7 @@ impl MicRecorder {
             let config = device
                 .default_input_config()
                 .map_err(|e| AudioError::Stream(e.to_string()))?;
-            let sample_rate = config.sample_rate().0;
+            let sample_rate = config.sample_rate();
             let channels = config.channels();
             let samples = Arc::new(Mutex::new(Vec::<f32>::with_capacity(
                 sample_rate as usize * 10,
@@ -125,7 +125,7 @@ impl MicRecorder {
 
             let stream = match config.sample_format() {
                 cpal::SampleFormat::F32 => device.build_input_stream(
-                    &config.into(),
+                    config.into(),
                     move |data: &[f32], _| {
                         push_f32_samples(&samples_cb, &rms_cb, data);
                     },
@@ -133,7 +133,7 @@ impl MicRecorder {
                     None,
                 ),
                 cpal::SampleFormat::I16 => device.build_input_stream(
-                    &config.into(),
+                    config.into(),
                     move |data: &[i16], _| {
                         let converted: Vec<f32> =
                             data.iter().map(|&s| s as f32 / i16::MAX as f32).collect();
@@ -143,7 +143,7 @@ impl MicRecorder {
                     None,
                 ),
                 cpal::SampleFormat::U16 => device.build_input_stream(
-                    &config.into(),
+                    config.into(),
                     move |data: &[u16], _| {
                         let converted: Vec<f32> = data
                             .iter()
@@ -235,7 +235,7 @@ pub fn play_pcm_24k_mono(samples_24k: &[f32], cancel: &AtomicBool) -> Result<(),
         let config = device
             .default_output_config()
             .map_err(|e| AudioError::Stream(e.to_string()))?;
-        let out_rate = config.sample_rate().0;
+        let out_rate = config.sample_rate();
         let out_channels = config.channels() as usize;
 
         // Resample 24kHz -> out_rate
@@ -270,7 +270,7 @@ pub fn play_pcm_24k_mono(samples_24k: &[f32], cancel: &AtomicBool) -> Result<(),
 
         let stream = match config.sample_format() {
             cpal::SampleFormat::F32 => device.build_output_stream(
-                &config.into(),
+                config.into(),
                 move |out: &mut [f32], _| {
                     let mut pos = cursor_cb.load(Ordering::Relaxed);
                     for frame in out.chunks_mut(out_channels) {
@@ -291,7 +291,7 @@ pub fn play_pcm_24k_mono(samples_24k: &[f32], cancel: &AtomicBool) -> Result<(),
                 None,
             ),
             cpal::SampleFormat::I16 => device.build_output_stream(
-                &config.into(),
+                config.into(),
                 move |out: &mut [i16], _| {
                     let mut pos = cursor_cb.load(Ordering::Relaxed);
                     for frame in out.chunks_mut(out_channels) {
