@@ -271,29 +271,6 @@ fn position_panel(app: &tauri::AppHandle, cfg: &AppConfig) {
     let _ = panel.set_position(PhysicalPosition::new(rect.x, rect.y));
 }
 
-fn position_adjacent_to_mascot(
-    app: &tauri::AppHandle,
-    label: &str,
-    cfg: &AppConfig,
-    logical_w: i32,
-    logical_h: i32,
-) {
-    let Some(win) = app.get_webview_window(label) else {
-        return;
-    };
-    let work = primary_work_area();
-    let mas = mascot_window_bounds(
-        &work,
-        cfg.dock_edge,
-        cfg.vertical_ratio,
-        MASCOT_LOGICAL_W,
-        MASCOT_LOGICAL_H,
-    );
-    let rect = panel_window_bounds(&work, &mas, cfg.dock_edge, logical_w, logical_h);
-    let _ = win.set_size(PhysicalSize::new(rect.width as u32, rect.height as u32));
-    let _ = win.set_position(PhysicalPosition::new(rect.x, rect.y));
-}
-
 fn open_or_focus_panel(app: &tauri::AppHandle, open_settings_flag: bool) -> Result<(), String> {
     if open_settings_flag {
         return open_settings_window(app);
@@ -1775,10 +1752,9 @@ fn main() {
                         .unwrap_or_default();
                     if matches_chord(shortcut, &cfg.dictate_hotkey) {
                         trigger_dictate(app, false);
-                    } else if matches_chord(shortcut, &cfg.ask_hotkey) {
-                        let _ = app.emit_to("mascot", "mascot:open", ());
-                        let _ = open_or_focus_panel(app, false);
-                    } else if matches_chord(shortcut, &cfg.do_hotkey) {
+                    } else if matches_chord(shortcut, &cfg.ask_hotkey)
+                        || matches_chord(shortcut, &cfg.do_hotkey)
+                    {
                         let _ = app.emit_to("mascot", "mascot:open", ());
                         let _ = open_or_focus_panel(app, false);
                     } else if matches_chord(shortcut, &cfg.capture_hotkey) {
@@ -1792,18 +1768,18 @@ fn main() {
         .on_window_event(|window, event| {
             let label = window.label();
             let state = window.app_handle().state::<AppState>();
-            if label == "panel" {
-                if let Ok(mut p) = state.panel.lock() {
-                    p.touch();
-                }
-            } else if label == "settings" {
-                if let Ok(mut t) = state.settings_last_activity.lock() {
-                    *t = Instant::now();
-                }
-            } else if label == "notes" {
-                if let Ok(mut t) = state.notes_last_activity.lock() {
-                    *t = Instant::now();
-                }
+            if label == "panel"
+                && let Ok(mut p) = state.panel.lock()
+            {
+                p.touch();
+            } else if label == "settings"
+                && let Ok(mut t) = state.settings_last_activity.lock()
+            {
+                *t = Instant::now();
+            } else if label == "notes"
+                && let Ok(mut t) = state.notes_last_activity.lock()
+            {
+                *t = Instant::now();
             }
             if label == "mascot" && matches!(event, WindowEvent::Focused(false)) {
                 let app = window.app_handle();
