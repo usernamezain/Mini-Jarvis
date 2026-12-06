@@ -631,16 +631,16 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
             String::new()
         } else {
             let wp = whisper_model_path(&models_dir());
-            if !wp.is_file() {
-                if let Err(e) = download_file_if_missing(WHISPER_BASE_EN_URL, &wp).await {
-                    if let Some(w) = app_h.get_webview_window("listening") {
-                        let _ = w.close();
-                    }
-                    let _ = app_h.emit_to("mascot", "mascot:listening", false);
-                    state.dictation_active.store(false, Ordering::Relaxed);
-                    show_notice_toast(&app_h, "Whisper model download failed", &e.to_string());
-                    return;
+            if !wp.is_file()
+                && let Err(e) = download_file_if_missing(WHISPER_BASE_EN_URL, &wp).await
+            {
+                if let Some(w) = app_h.get_webview_window("listening") {
+                    let _ = w.close();
                 }
+                let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                state.dictation_active.store(false, Ordering::Relaxed);
+                show_notice_toast(&app_h, "Whisper model download failed", &e.to_string());
+                return;
             }
             let whisper_arc = state.whisper_engine.clone();
             let last_used_arc = state.whisper_last_used.clone();
@@ -1071,7 +1071,7 @@ fn save_note(
             updated_at: now_secs,
         });
     }
-    notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    notes.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
     notes.truncate(50);
     write_notes_to_disk(&notes)?;
     Ok(notes)
