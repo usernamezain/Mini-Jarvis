@@ -21,16 +21,24 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Threading::{
     OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, IUIAutomationValuePattern, UIA_ButtonControlTypeId,
+    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_ListControlTypeId,
+    UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_TabControlTypeId,
+    UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_TitleBarControlTypeId,
+    UIA_ToolBarControlTypeId, UIA_TreeControlTypeId, UIA_TreeItemControlTypeId,
+    UIA_ValuePatternId,
+};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetSystemMetrics, GetWindowTextW, GetWindowThreadProcessId,
-    SetForegroundWindow, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindow, SetForegroundWindow, SetWindowLongPtrW, GWL_EXSTYLE,
+    SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 /// Errors from Win32 / UIA OS control operations.
@@ -354,7 +362,7 @@ pub fn crop_and_downscale_jpeg(
     Ok(out)
 }
 
-/// Computes physical window bounds for the non-activating typing `toast` window inside `work`.
+/// Computes physical window bounds for the `toast` window inside `work`.
 pub fn toast_window_bounds(
     work: &MonitorWorkArea,
     logical_width: i32,
@@ -376,6 +384,159 @@ pub fn toast_window_bounds(
         y,
         width,
         height,
+    }
+}
+
+/// Computes physical window bounds for a centered window (e.g., Settings or Notes) clamped to `work`.
+pub fn centered_window_bounds(
+    work: &MonitorWorkArea,
+    logical_width: i32,
+    logical_height: i32,
+) -> PhysicalRect {
+    let scale = work.dpi.max(96) as f64 / 96.0;
+    let width = ((logical_width as f64) * scale)
+        .round()
+        .clamp(1.0, work.width() as f64) as i32;
+    let height = ((logical_height as f64) * scale)
+        .round()
+        .clamp(1.0, work.height() as f64) as i32;
+    let x = (work.left + (work.width() - width) / 2)
+        .clamp(work.left, (work.right - width).max(work.left));
+    let y = (work.top + (work.height() - height) / 2)
+        .clamp(work.top, (work.bottom - height).max(work.top));
+    PhysicalRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+/// Classification of the currently focused UI Automation element at trigger time (`R1-A5`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusKind {
+    Editable,
+    Password,
+    NonEditable,
+    Uncertain,
+}
+
+/// Target window + focus metadata captured before any Mini Jarvis window appears (`R1-A3`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CapturedTarget {
+    pub hwnd: isize,
+    pub pid: u32,
+    pub title: String,
+    pub focus_kind: FocusKind,
+}
+
+/// Applies `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` to an HWND so clicking it never steals foreground focus (`R1-A3`).
+pub fn apply_no_activate(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    // SAFETY: `hwnd` is a valid top-level window handle provided by Tauri; we OR in `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`.
+    unsafe {
+        let h = HWND(hwnd as *mut core::ffi::c_void);
+        if IsWindow(Some(h)).as_bool() {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            let target = ex | (WS_EX_NOACTIVATE.0 as isize) | (WS_EX_TOOLWINDOW.0 as isize);
+            if target != ex {
+                let _ = SetWindowLongPtrW(h, GWL_EXSTYLE, target);
+            }
+        }
+    }
+}
+
+/// Returns `true` if `hwnd` still refers to an existing Win32 window.
+pub fn is_target_still_valid(hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    // SAFETY: `IsWindow` checks handle validity without dereferencing user memory.
+    unsafe { IsWindow(Some(HWND(hwnd as *mut core::ffi::c_void))).as_bool() }
+}
+
+/// Inspects the currently focused UI Automation element to classify whether it accepts text input.
+pub fn inspect_focused_element() -> FocusKind {
+    // SAFETY: Initializes COM apartment on current worker thread, queries `IUIAutomation::GetFocusedElement`, and cleans up.
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let need_uninit = hr.is_ok();
+        let kind = (|| -> windows::core::Result<FocusKind> {
+            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+            let elem = uia.GetFocusedElement()?;
+            if elem.CurrentIsPassword()?.as_bool() {
+                return Ok(FocusKind::Password);
+            }
+            if !elem.CurrentIsEnabled()?.as_bool() {
+                return Ok(FocusKind::NonEditable);
+            }
+            let ctrl = elem.CurrentControlType()?;
+            if ctrl == UIA_EditControlTypeId || ctrl == UIA_DocumentControlTypeId {
+                return Ok(FocusKind::Editable);
+            }
+            if let Ok(val_pat) = elem.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
+                if let Ok(ro) = val_pat.CurrentIsReadOnly() {
+                    return Ok(if ro.as_bool() {
+                        FocusKind::NonEditable
+                    } else {
+                        FocusKind::Editable
+                    });
+                }
+            }
+            if elem.GetCurrentPattern(UIA_TextPatternId).is_ok()
+                && elem.CurrentIsKeyboardFocusable().map(|b| b.as_bool()).unwrap_or(false)
+            {
+                return Ok(FocusKind::Editable);
+            }
+            if ctrl == UIA_ButtonControlTypeId
+                || ctrl == UIA_MenuItemControlTypeId
+                || ctrl == UIA_ListControlTypeId
+                || ctrl == UIA_ListItemControlTypeId
+                || ctrl == UIA_TreeControlTypeId
+                || ctrl == UIA_TreeItemControlTypeId
+                || ctrl == UIA_TabControlTypeId
+                || ctrl == UIA_TabItemControlTypeId
+                || ctrl == UIA_TitleBarControlTypeId
+                || ctrl == UIA_ToolBarControlTypeId
+            {
+                return Ok(FocusKind::NonEditable);
+            }
+            Ok(FocusKind::NonEditable)
+        })()
+        .unwrap_or(FocusKind::Uncertain);
+        if need_uninit {
+            CoUninitialize();
+        }
+        kind
+    }
+}
+
+/// Captures the external foreground window and its UIA focus state before showing any UI (`R1-A3`).
+pub fn capture_target_before_ui() -> Option<CapturedTarget> {
+    // SAFETY: Queries `GetForegroundWindow`, `GetWindowThreadProcessId`, `GetWindowTextW`, and UIA focus.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return None;
+        }
+        let mut buf = [0u16; 256];
+        let len = GetWindowTextW(hwnd, &mut buf);
+        let title = String::from_utf16_lossy(&buf[..len.max(0) as usize]);
+        let focus_kind = inspect_focused_element();
+        Some(CapturedTarget {
+            hwnd: hwnd.0 as isize,
+            pid,
+            title,
+            focus_kind,
+        })
     }
 }
 
@@ -660,6 +821,21 @@ mod tests {
 
         let jpg = crop_and_downscale_jpeg(&screen, 100, 100, 1800, 900, 1280).expect("jpeg encodes");
         assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
+    }
+
+    #[test]
+    fn centered_window_clamps_at_high_dpi() {
+        let work_200 = MonitorWorkArea {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+            dpi: 192,
+        };
+        let r = centered_window_bounds(&work_200, 440, 560);
+        assert!(r.width <= work_200.width());
+        assert!(r.height <= work_200.height());
+        assert!(r.x >= work_200.left && r.y >= work_200.top);
     }
 
     #[test]

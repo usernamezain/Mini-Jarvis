@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mini Jarvis Menu</title>
+    <link rel="stylesheet" href="./menu.css" />
+  </head>
+  <body>
+    <main class="menu-card" id="menu-card" role="menu" aria-label="Mini Jarvis Actions">
+      <button class="menu-item" id="act-dictate" type="button" role="menuitem">
+        <span class="ico ico-mic" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="2" width="6" height="11" rx="3" />
+            <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+            <line x1="12" y1="18" x2="12" y2="22" />
+          </svg>
+        </span>
+        <span class="lbl">Dictate</span>
+        <kbd class="kbd" id="kbd-dictate">Ctrl+Alt+D</kbd>
+      </button>
+
+      <button class="menu-item" id="act-ask" type="button" role="menuitem">
+        <span class="ico ico-ask" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
+          </svg>
+        </span>
+        <span class="lbl">Ask</span>
+        <kbd class="kbd" id="kbd-ask">Ctrl+Shift+A</kbd>
+      </button>
+
+      <button class="menu-item" id="act-do" type="button" role="menuitem">
+        <span class="ico ico-do" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+          </svg>
+        </span>
+        <span class="lbl">Do</span>
+        <kbd class="kbd" id="kbd-do">Ctrl+Shift+K</kbd>
+      </button>
+
+      <div class="menu-sep"></div>
+
+      <div class="menu-foot">
+        <button class="foot-btn" id="act-capture" type="button" title="Capture Screen Region">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4" />
+            <rect x="8" y="8" width="8" height="8" rx="1.5" />
+          </svg>
+          <span>Capture</span>
+        </button>
+        <button class="foot-btn icon-only" id="act-settings" type="button" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+      </div>
+    </main>
+    <script type="module" src="./menu.ts"></script>
+  </body>
+</html>

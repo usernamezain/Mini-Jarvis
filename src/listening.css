@@ -1,0 +1,207 @@
+:root {
+  --bg: #0a0a0d;
+  --s1: #131318;
+  --s2: #1c1c23;
+  --ln: #2b2b34;
+  --tx: #ececf2;
+  --mu: #8d8d9b;
+  --ac: #8fa6ff;
+  --ac2: #c3cfff;
+  --ok: #6fe3a1;
+  --wr: #ff8a7a;
+  --r: 12px;
+  --rs: 10px;
+  --sp: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ez: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  color: var(--tx);
+  font: 13px/1.4 "Segoe UI", Inter, system-ui, sans-serif;
+  user-select: none;
+}
+
+body {
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.listen-card {
+  width: 100%;
+  background: rgba(19, 19, 24, 0.96);
+  border: 1px solid var(--ln);
+  border-radius: var(--r);
+  padding: 10px 12px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: pop-in 220ms var(--sp) both;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.listen-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ac);
+  box-shadow: 0 0 10px var(--ac);
+  flex-shrink: 0;
+  animation: pulse 1.1s ease-in-out infinite;
+}
+
+.listen-card.st-t .dot {
+  background: var(--ok);
+  box-shadow: 0 0 10px var(--ok);
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.state-lbl {
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--tx);
+  flex-shrink: 0;
+}
+
+.target-lbl {
+  font-size: 11px;
+  color: var(--mu);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-left: auto;
+}
+
+.wv {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 4px;
+  background: var(--s1);
+  border: 1px solid var(--ln);
+  border-radius: var(--rs);
+}
+
+.wv i {
+  display: block;
+  width: 3px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--ac);
+  opacity: 0.88;
+  transition: height 140ms var(--ez), opacity 140ms;
+}
+
+.listen-card.st-l .wv i {
+  animation: wv-listen 0.85s ease-in-out infinite alternate;
+  animation-delay: calc(var(--i) * -35ms);
+}
+
+.listen-card.st-t .wv i {
+  background: var(--ok);
+  animation: wv-transcribe 1.1s ease-in-out infinite;
+  animation-delay: calc(var(--i) * 40ms);
+}
+
+@keyframes wv-listen {
+  0% {
+    height: 6px;
+    opacity: 0.45;
+  }
+  100% {
+    height: 24px;
+    opacity: 1;
+  }
+}
+
+@keyframes wv-transcribe {
+  0%,
+  100% {
+    height: 6px;
+    opacity: 0.35;
+  }
+  50% {
+    height: 14px;
+    opacity: 0.95;
+  }
+}
+
+.listen-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hint {
+  font-size: 11px;
+  color: var(--mu);
+}
+
+.stop-btn {
+  border: 1px solid #8fa6ff55;
+  background: rgba(143, 166, 255, 0.14);
+  color: var(--ac2);
+  border-radius: 8px;
+  padding: 4px 10px;
+  font: 11.5px/1.2 "Segoe UI", Inter, system-ui, sans-serif;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms, transform 160ms var(--sp);
+}
+
+.stop-btn:hover {
+  background: rgba(143, 166, 255, 0.24);
+  transform: translateY(-1px);
+}
+
+.stop-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .listen-card,
+  .dot,
+  .wv i {
+    animation: none;
+  }
+}

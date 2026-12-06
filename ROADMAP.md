@@ -286,6 +286,7 @@ Format: `YYYY-MM-DD | new ID | milestone | description | reason`
 2026-12-06 | R2-A4 | R2 | Actions: copy rich, copy plain, send to previous app (type into the captured target), clear with undo | Notes utility
 2026-12-06 | R2-A5 | R2 | Editor built on contenteditable with a small sanitizer. No rich-text library unless justified in DECISIONS.md | Frontend dependency rule
 2026-12-06 | R2-A6 | R2 | Play button reads the note aloud through M7 TTS; disabled with a tooltip until M7 is done | TTS dependency
+2026-12-06 | R1 | STARTED | User clarified mirror dimension and said "continue the next step" | Build R1 interaction rework (menu, listening, compact ask, settings, stubbed dictation)
 
 ## 12. Corrections (append only)
 
@@ -295,3 +296,4 @@ Format: `YYYY-MM-DD | item ID | what was wrong | corrected statement`
 2026-12-06 | M2-A1 | Panel opened as a large chat window on mascot click | Superseded by R1-A1: mascot click opens a small action menu
 2026-12-06 | M2-A4 | API key setup lived inside the chat panel | Superseded by R1-A7: keys move to a separate Settings window
 2026-12-06 | ORDER | Plan order was M3, M4, M5, M6 | Superseded order: R1, M4, M6, R2, M3, M5, M7, M8, M9
+2026-12-06 | R2-A1 | Control "mirror dimension" was PENDING | User clarified: 180-degree / X+Y inverted writing (left-to-right & bottom-to-top rotation, scale(-1, -1)) on the Notes editor

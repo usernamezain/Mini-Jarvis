@@ -165,6 +165,6 @@ The `src-tauri` workspace is split into focused crates to enforce separation of 
 ### 1n. Notes Window (`R2-A1`..`R2-A6`)
 - **Editor**: Activatable `notes` window built on `contenteditable` with a small HTML sanitizer in vanilla TypeScript (no rich-text npm library).
 - **Persistence**: Autosaved on every change to `%APPDATA%/MiniJarvis/notes/` with a recent-notes list; notes never vanish on blur, capture, or restart.
-- **Pending Control**: `"mirror dimension"` in the toolbar reference is **PENDING** user clarification before implementation.
+- **Pending Control**: `"mirror dimension"` in the toolbar reference was clarified by the user: a toggle that inverts/rotates the Notes editor writing (`transform: scale(-1, -1)` — opposite horizontal & vertical position and 180-degree rotation).
 - **Plan Order**: `R1, M4, M6, R2, M3, M5, M7, M8, M9`.
 

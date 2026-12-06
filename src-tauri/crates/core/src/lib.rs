@@ -36,8 +36,14 @@ pub struct AppConfig {
     pub vertical_ratio: f64,
     pub muted: bool,
     pub active_provider: String,
+    pub gemini_model: String,
+    pub groq_model: String,
     pub toggle_hotkey: String,
+    pub dictate_hotkey: String,
+    pub ask_hotkey: String,
+    pub do_hotkey: String,
     pub capture_hotkey: String,
+    pub app_allow_list: Vec<String>,
     pub panel_idle_destroy_secs: u64,
     pub model_idle_unload_secs: u64,
 }
@@ -49,8 +55,14 @@ impl Default for AppConfig {
             vertical_ratio: 0.5,
             muted: false,
             active_provider: "gemini".to_string(),
+            gemini_model: "gemini-3.5-flash-lite".to_string(),
+            groq_model: "llama-3.1-8b-instant".to_string(),
             toggle_hotkey: "CommandOrControl+Shift+Space".to_string(),
+            dictate_hotkey: "CommandOrControl+Alt+D".to_string(),
+            ask_hotkey: "CommandOrControl+Shift+A".to_string(),
+            do_hotkey: "CommandOrControl+Shift+K".to_string(),
             capture_hotkey: "CommandOrControl+Shift+S".to_string(),
+            app_allow_list: Vec::new(),
             panel_idle_destroy_secs: 60,
             model_idle_unload_secs: 120,
         }
@@ -58,7 +70,7 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// Clamps configurable ratios and provider names to safe bounds.
+    /// Clamps configurable ratios, models, shortcuts, and allow-list entries to safe bounds.
     pub fn sanitized(mut self) -> Self {
         if !self.vertical_ratio.is_finite() {
             self.vertical_ratio = 0.5;
@@ -67,8 +79,68 @@ impl AppConfig {
         if self.active_provider != "gemini" && self.active_provider != "groq" {
             self.active_provider = "gemini".to_string();
         }
+        if self.gemini_model.trim().is_empty() {
+            self.gemini_model = "gemini-3.5-flash-lite".to_string();
+        } else {
+            self.gemini_model = self.gemini_model.trim().to_string();
+        }
+        if self.groq_model.trim().is_empty() {
+            self.groq_model = "llama-3.1-8b-instant".to_string();
+        } else {
+            self.groq_model = self.groq_model.trim().to_string();
+        }
+        self.toggle_hotkey = self.toggle_hotkey.trim().to_string();
+        self.dictate_hotkey = self.dictate_hotkey.trim().to_string();
+        self.ask_hotkey = self.ask_hotkey.trim().to_string();
+        self.do_hotkey = self.do_hotkey.trim().to_string();
+        self.capture_hotkey = self.capture_hotkey.trim().to_string();
+        self.app_allow_list = self
+            .app_allow_list
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
         self
     }
+}
+
+fn normalize_shortcut(s: &str) -> String {
+    let mut parts: Vec<String> = s
+        .split('+')
+        .map(|p| p.trim().to_ascii_lowercase())
+        .filter(|p| !p.is_empty())
+        .map(|p| match p.as_str() {
+            "ctrl" | "control" | "cmdorctrl" | "commandorcontrol" => "commandorcontrol".to_string(),
+            other => other.to_string(),
+        })
+        .collect();
+    parts.sort();
+    parts.join("+")
+}
+
+/// Detects duplicate/conflicting global shortcut chords in `cfg`.
+pub fn shortcut_conflicts(cfg: &AppConfig) -> Vec<String> {
+    let entries = [
+        ("Toggle Menu", cfg.toggle_hotkey.as_str()),
+        ("Dictate", cfg.dictate_hotkey.as_str()),
+        ("Ask", cfg.ask_hotkey.as_str()),
+        ("Do", cfg.do_hotkey.as_str()),
+        ("Capture", cfg.capture_hotkey.as_str()),
+    ];
+    let mut seen: std::collections::HashMap<String, &'static str> = std::collections::HashMap::new();
+    let mut conflicts = Vec::new();
+    for (label, chord) in entries {
+        let norm = normalize_shortcut(chord);
+        if norm.is_empty() {
+            continue;
+        }
+        if let Some(prev) = seen.get(&norm) {
+            conflicts.push(format!("{prev} and {label} share '{chord}'"));
+        } else {
+            seen.insert(norm, label);
+        }
+    }
+    conflicts
 }
 
 /// Returns `%APPDATA%/MiniJarvis` (or `.` fallback if `APPDATA` is unset).
@@ -197,5 +269,17 @@ mod tests {
     fn rejects_unknown_keyring_provider() {
         assert!(set_api_key("openai", "sk-test").is_err());
         assert!(!has_api_key("openai"));
+    }
+
+    #[test]
+    fn detects_shortcut_conflicts_case_insensitively() {
+        let mut cfg = AppConfig::default();
+        assert!(shortcut_conflicts(&cfg).is_empty());
+
+        cfg.ask_hotkey = "ctrl+alt+d".to_string();
+        let conflicts = shortcut_conflicts(&cfg);
+        assert_eq!(conflicts.len(), 1);
+        assert!(conflicts[0].contains("Dictate"));
+        assert!(conflicts[0].contains("Ask"));
     }
 }

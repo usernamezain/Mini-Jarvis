@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mini Jarvis Notes</title>
+    <link rel="stylesheet" href="./notes.css" />
+  </head>
+  <body>
+    <main class="notes-shell">
+      <header class="notes-head">
+        <div class="title-wrap">
+          <span class="dot" aria-hidden="true"></span>
+          <h1>Notes</h1>
+          <span class="sub">Dictation fallback</span>
+        </div>
+        <button class="close-btn" id="close-btn" type="button" title="Close">✕</button>
+      </header>
+      <div
+        id="editor"
+        class="notes-editor"
+        contenteditable="true"
+        role="textbox"
+        aria-multiline="true"
+        data-placeholder="Dictated text appears here..."
+      ></div>
+      <footer class="notes-foot">
+        <span class="status" id="notes-status">Ready</span>
+        <div class="foot-actions">
+          <button class="btn-secondary" id="copy-btn" type="button">Copy Plain</button>
+          <button class="btn-primary" id="clear-btn" type="button">Clear</button>
+        </div>
+      </footer>
+    </main>
+    <script type="module" src="./notes.ts"></script>
+  </body>
+</html>

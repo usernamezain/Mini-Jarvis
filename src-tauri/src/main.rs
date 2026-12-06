@@ -6,14 +6,15 @@ use mini_jarvis_ai::{
 };
 use mini_jarvis_core::{
     config_path, get_api_key, has_api_key, load_config_from, save_config_to, set_api_key,
-    AppConfig, DockEdge,
+    shortcut_conflicts, AppConfig, DockEdge,
 };
 use mini_jarvis_os_control::{
-    capture_virtual_screen, crop_and_downscale_jpeg, current_external_foreground_hwnd,
-    encode_bmp_bytes, mascot_window_bounds, panel_window_bounds, primary_work_area,
-    toast_window_bounds, type_into_window, CapturedScreen,
+    apply_no_activate, capture_target_before_ui, capture_virtual_screen, centered_window_bounds,
+    crop_and_downscale_jpeg, encode_bmp_bytes, is_target_still_valid, mascot_window_bounds,
+    panel_window_bounds, primary_work_area, toast_window_bounds, type_into_window,
+    CapturedScreen, CapturedTarget, FocusKind,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,18 +22,28 @@ use tauri::http::Response;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
-    WindowEvent,
+    Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 const MASCOT_LOGICAL_W: i32 = 280;
 const MASCOT_LOGICAL_H: i32 = 140;
+const MENU_LOGICAL_W: i32 = 224;
+const MENU_LOGICAL_H: i32 = 198;
+const LISTENING_LOGICAL_W: i32 = 264;
+const LISTENING_LOGICAL_H: i32 = 118;
 const PANEL_LOGICAL_W: i32 = 380;
-const PANEL_LOGICAL_H: i32 = 560;
+const PANEL_LOGICAL_H: i32 = 520;
+const SETTINGS_LOGICAL_W: i32 = 430;
+const SETTINGS_LOGICAL_H: i32 = 560;
+const NOTES_LOGICAL_W: i32 = 460;
+const NOTES_LOGICAL_H: i32 = 380;
+
+const STUB_DICTATION_TEXT: &str = "Mini Jarvis dictation check: local Whisper wires in STEP 4.";
 
 #[derive(Debug, Clone, Serialize)]
 struct ChatMessage {
@@ -136,8 +147,82 @@ struct AppState {
     transport: ReqwestTransport,
     captured_screen: Mutex<Option<CapturedScreen>>,
     captured_bmp: Mutex<Option<Vec<u8>>>,
+    captured_target: Mutex<Option<CapturedTarget>>,
     last_external_target: Mutex<Option<(isize, String)>>,
     typing_cancel: Arc<AtomicBool>,
+    dictation_active: Arc<AtomicBool>,
+    dictation_cancel: Arc<AtomicBool>,
+    dictation_stop_tx: Mutex<Option<oneshot::Sender<()>>>,
+    dictation_phase: Mutex<String>,
+    notes_pending_text: Mutex<Option<String>>,
+    settings_last_activity: Mutex<Instant>,
+    notes_last_activity: Mutex<Instant>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ShortcutSummary {
+    dictate_hotkey: String,
+    ask_hotkey: String,
+    do_hotkey: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ListeningStatePayload {
+    phase: String,
+    target_title: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SettingsSnapshot {
+    active_provider: String,
+    gemini_model: String,
+    groq_model: String,
+    has_gemini_key: bool,
+    has_groq_key: bool,
+    dictate_hotkey: String,
+    ask_hotkey: String,
+    do_hotkey: String,
+    capture_hotkey: String,
+    toggle_hotkey: String,
+    dock_edge: DockEdge,
+    app_allow_list: Vec<String>,
+    conflicts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct SaveSettingsPayload {
+    active_provider: String,
+    gemini_model: String,
+    groq_model: String,
+    dictate_hotkey: String,
+    ask_hotkey: String,
+    do_hotkey: String,
+    capture_hotkey: String,
+    toggle_hotkey: String,
+    dock_edge: DockEdge,
+    app_allow_list: Vec<String>,
+}
+
+fn apply_no_activate_window(win: &WebviewWindow) {
+    if let Ok(hwnd) = win.hwnd() {
+        apply_no_activate(hwnd.0 as isize);
+    }
+}
+
+fn capture_target_now(app: &tauri::AppHandle) -> Option<CapturedTarget> {
+    let captured = capture_target_before_ui();
+    let state = app.state::<AppState>();
+    if let Some(ref c) = captured {
+        if let Ok(mut g) = state.captured_target.lock() {
+            *g = Some(c.clone());
+        }
+        if let Ok(mut t) = state.last_external_target.lock() {
+            *t = Some((c.hwnd, c.title.clone()));
+        }
+    } else if let Ok(mut g) = state.captured_target.lock() {
+        *g = None;
+    }
+    captured
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -186,16 +271,37 @@ fn position_panel(app: &tauri::AppHandle, cfg: &AppConfig) {
     let _ = panel.set_position(PhysicalPosition::new(rect.x, rect.y));
 }
 
-fn open_or_focus_panel(app: &tauri::AppHandle, open_settings: bool) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    if let Some(ext) = current_external_foreground_hwnd()
-        && let Ok(mut t) = state.last_external_target.lock()
-    {
-        *t = Some(ext);
+fn position_adjacent_to_mascot(
+    app: &tauri::AppHandle,
+    label: &str,
+    cfg: &AppConfig,
+    logical_w: i32,
+    logical_h: i32,
+) {
+    let Some(win) = app.get_webview_window(label) else {
+        return;
+    };
+    let work = primary_work_area();
+    let mas = mascot_window_bounds(
+        &work,
+        cfg.dock_edge,
+        cfg.vertical_ratio,
+        MASCOT_LOGICAL_W,
+        MASCOT_LOGICAL_H,
+    );
+    let rect = panel_window_bounds(&work, &mas, cfg.dock_edge, logical_w, logical_h);
+    let _ = win.set_size(PhysicalSize::new(rect.width as u32, rect.height as u32));
+    let _ = win.set_position(PhysicalPosition::new(rect.x, rect.y));
+}
+
+fn open_or_focus_panel(app: &tauri::AppHandle, open_settings_flag: bool) -> Result<(), String> {
+    if open_settings_flag {
+        return open_settings_window(app);
     }
+    let state = app.state::<AppState>();
+    let _ = capture_target_now(app);
     if let Ok(mut p) = state.panel.lock() {
         p.touch();
-        p.open_settings_on_mount = open_settings;
     }
 
     if let Some(panel) = app.get_webview_window("panel") {
@@ -207,9 +313,6 @@ fn open_or_focus_panel(app: &tauri::AppHandle, open_settings: bool) -> Result<()
         position_panel(app, &cfg);
         let _ = panel.show();
         let _ = panel.set_focus();
-        if open_settings {
-            let _ = panel.emit("panel:open-settings", ());
-        }
         return Ok(());
     }
 
@@ -238,7 +341,7 @@ fn open_or_focus_panel(app: &tauri::AppHandle, open_settings: bool) -> Result<()
     let logical_y = rect.y as f64 / scale;
 
     WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
-        .title("Mini Jarvis")
+        .title("Mini Jarvis Ask")
         .inner_size(PANEL_LOGICAL_W as f64, PANEL_LOGICAL_H as f64)
         .position(logical_x, logical_y)
         .visible(true)
@@ -251,6 +354,333 @@ fn open_or_focus_panel(app: &tauri::AppHandle, open_settings: bool) -> Result<()
         .map_err(|e| e.to_string())?;
 
     Ok(())
+}
+
+fn open_or_toggle_menu(app: &tauri::AppHandle) {
+    if let Some(menu_win) = app.get_webview_window("menu") {
+        let _ = menu_win.close();
+        let _ = app.emit_to("mascot", "mascot:dock", ());
+        return;
+    }
+    let _ = capture_target_now(app);
+    let _ = app.emit_to("mascot", "mascot:open", ());
+
+    let app_h = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(16)).await;
+        if app_h.get_webview_window("menu").is_some() {
+            return;
+        }
+        let state = app_h.state::<AppState>();
+        let cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+        let work = primary_work_area();
+        let mas = mascot_window_bounds(
+            &work,
+            cfg.dock_edge,
+            cfg.vertical_ratio,
+            MASCOT_LOGICAL_W,
+            MASCOT_LOGICAL_H,
+        );
+        let rect = panel_window_bounds(&work, &mas, cfg.dock_edge, MENU_LOGICAL_W, MENU_LOGICAL_H);
+        let scale = work.dpi.max(96) as f64 / 96.0;
+
+        if let Ok(win) = WebviewWindowBuilder::new(&app_h, "menu", WebviewUrl::App("menu.html".into()))
+            .title("Mini Jarvis Menu")
+            .inner_size(MENU_LOGICAL_W as f64, MENU_LOGICAL_H as f64)
+            .position(rect.x as f64 / scale, rect.y as f64 / scale)
+            .visible(true)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focusable(false)
+            .focused(false)
+            .resizable(false)
+            .build()
+        {
+            apply_no_activate_window(&win);
+        }
+    });
+}
+
+fn open_settings_window(app: &tauri::AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if let Ok(mut t) = state.settings_last_activity.lock() {
+        *t = Instant::now();
+    }
+    if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    let work = primary_work_area();
+    let rect = centered_window_bounds(&work, SETTINGS_LOGICAL_W, SETTINGS_LOGICAL_H);
+    let scale = work.dpi.max(96) as f64 / 96.0;
+    WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+        .title("Mini Jarvis Settings")
+        .inner_size(SETTINGS_LOGICAL_W as f64, SETTINGS_LOGICAL_H as f64)
+        .position(rect.x as f64 / scale, rect.y as f64 / scale)
+        .visible(true)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn open_notes_with_text(app: &tauri::AppHandle, text: Option<String>) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if let Ok(mut t) = state.notes_last_activity.lock() {
+        *t = Instant::now();
+    }
+    if let Some(ref txt) = text
+        && let Ok(mut pending) = state.notes_pending_text.lock()
+    {
+        *pending = Some(txt.clone());
+    }
+    if let Some(win) = app.get_webview_window("notes") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        if let Some(txt) = text {
+            let _ = win.emit("notes:insert-text", txt);
+        }
+        return Ok(());
+    }
+    let work = primary_work_area();
+    let rect = centered_window_bounds(&work, NOTES_LOGICAL_W, NOTES_LOGICAL_H);
+    let scale = work.dpi.max(96) as f64 / 96.0;
+    WebviewWindowBuilder::new(app, "notes", WebviewUrl::App("notes.html".into()))
+        .title("Mini Jarvis Notes")
+        .inner_size(NOTES_LOGICAL_W as f64, NOTES_LOGICAL_H as f64)
+        .position(rect.x as f64 / scale, rect.y as f64 / scale)
+        .visible(true)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(true)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn show_notice_toast(app: &tauri::AppHandle, title: &str, msg: &str) {
+    let app_h = app.clone();
+    let title = title.to_string();
+    let msg = msg.to_string();
+    tauri::async_runtime::spawn(async move {
+        let work = primary_work_area();
+        let trect = toast_window_bounds(&work, 380, 110);
+        let scale = work.dpi.max(96) as f64 / 96.0;
+        if let Ok(win) = WebviewWindowBuilder::new(&app_h, "toast", WebviewUrl::App("toast.html".into()))
+            .title("Mini Jarvis Notice")
+            .inner_size(380.0, 110.0)
+            .position(trect.x as f64 / scale, trect.y as f64 / scale)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focusable(false)
+            .focused(false)
+            .resizable(false)
+            .build()
+        {
+            apply_no_activate_window(&win);
+            let _ = win.emit(
+                "toast:progress",
+                ToastProgress {
+                    target: title,
+                    preview: msg,
+                    pct: 100,
+                },
+            );
+            tokio::time::sleep(Duration::from_millis(2200)).await;
+            let _ = win.close();
+        }
+    });
+}
+
+fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
+    let state = app.state::<AppState>();
+    if state.dictation_active.load(Ordering::Relaxed) {
+        if let Ok(mut tx_opt) = state.dictation_stop_tx.lock()
+            && let Some(tx) = tx_opt.take()
+        {
+            let _ = tx.send(());
+        }
+        return;
+    }
+
+    let target = if from_menu {
+        state
+            .captured_target
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+    } else {
+        capture_target_now(app)
+    };
+
+    state.dictation_active.store(true, Ordering::Relaxed);
+    state.dictation_cancel.store(false, Ordering::Relaxed);
+    if let Ok(mut ph) = state.dictation_phase.lock() {
+        *ph = "listening".to_string();
+    }
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    if let Ok(mut slot) = state.dictation_stop_tx.lock() {
+        *slot = Some(stop_tx);
+    }
+
+    let _ = app.emit_to("mascot", "mascot:listening", true);
+
+    let app_h = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(16)).await;
+        let state = app_h.state::<AppState>();
+        let cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+        let work = primary_work_area();
+        let mas = mascot_window_bounds(
+            &work,
+            cfg.dock_edge,
+            cfg.vertical_ratio,
+            MASCOT_LOGICAL_W,
+            MASCOT_LOGICAL_H,
+        );
+        let rect = panel_window_bounds(
+            &work,
+            &mas,
+            cfg.dock_edge,
+            LISTENING_LOGICAL_W,
+            LISTENING_LOGICAL_H,
+        );
+        let scale = work.dpi.max(96) as f64 / 96.0;
+
+        if let Ok(win) =
+            WebviewWindowBuilder::new(&app_h, "listening", WebviewUrl::App("listening.html".into()))
+                .title("Mini Jarvis Listening")
+                .inner_size(LISTENING_LOGICAL_W as f64, LISTENING_LOGICAL_H as f64)
+                .position(rect.x as f64 / scale, rect.y as f64 / scale)
+                .visible(true)
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .focusable(false)
+                .focused(false)
+                .resizable(false)
+                .build()
+        {
+            apply_no_activate_window(&win);
+        }
+
+        // Stubbed listening window: wait up to 2.2s or until user stops/cancels.
+        let _ = tokio::time::timeout(Duration::from_millis(2200), stop_rx).await;
+
+        if state.dictation_cancel.load(Ordering::Relaxed) {
+            if let Some(w) = app_h.get_webview_window("listening") {
+                let _ = w.close();
+            }
+            let _ = app_h.emit_to("mascot", "mascot:listening", false);
+            state.dictation_active.store(false, Ordering::Relaxed);
+            return;
+        }
+
+        if let Ok(mut ph) = state.dictation_phase.lock() {
+            *ph = "transcribing".to_string();
+        }
+        let target_title = target.as_ref().map(|t| t.title.clone());
+        let _ = app_h.emit_to(
+            "listening",
+            "listening:state",
+            ListeningStatePayload {
+                phase: "transcribing".to_string(),
+                target_title: target_title.clone(),
+            },
+        );
+
+        tokio::time::sleep(Duration::from_millis(450)).await;
+
+        if let Some(w) = app_h.get_webview_window("listening") {
+            let _ = w.close();
+        }
+        let _ = app_h.emit_to("mascot", "mascot:listening", false);
+        state.dictation_active.store(false, Ordering::Relaxed);
+
+        if state.dictation_cancel.load(Ordering::Relaxed) {
+            return;
+        }
+
+        // Enforce optional allow-list before routing/typing.
+        if !cfg.app_allow_list.is_empty() {
+            let allowed = target.as_ref().is_some_and(|t| {
+                let lower = t.title.to_ascii_lowercase();
+                cfg.app_allow_list
+                    .iter()
+                    .any(|pat| lower.contains(&pat.to_ascii_lowercase()))
+            });
+            if !allowed {
+                show_notice_toast(
+                    &app_h,
+                    "Dictation blocked",
+                    "Target app is not in your allow-list.",
+                );
+                return;
+            }
+        }
+
+        match target {
+            Some(t) => match t.focus_kind {
+                FocusKind::Password => {
+                    show_notice_toast(
+                        &app_h,
+                        "Password field",
+                        "Refusing to dictate into a password field.",
+                    );
+                }
+                FocusKind::NonEditable => {
+                    let _ = open_notes_with_text(&app_h, Some(STUB_DICTATION_TEXT.to_string()));
+                }
+                FocusKind::Editable | FocusKind::Uncertain => {
+                    if t.focus_kind == FocusKind::Uncertain {
+                        eprintln!(
+                            "[dictate] focus uncertain for hwnd={}; proceeding with target type",
+                            t.hwnd
+                        );
+                    }
+                    if !is_target_still_valid(t.hwnd) {
+                        show_notice_toast(
+                            &app_h,
+                            "Target closed",
+                            "Captured window is no longer available.",
+                        );
+                        return;
+                    }
+                    let cancel_flag = state.typing_cancel.clone();
+                    cancel_flag.store(false, Ordering::Relaxed);
+                    let hwnd = t.hwnd;
+                    let res = tokio::task::spawn_blocking(move || {
+                        type_into_window(Some(hwnd), STUB_DICTATION_TEXT, &cancel_flag, |_, _| {})
+                    })
+                    .await;
+                    match res {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => {
+                            show_notice_toast(&app_h, "Dictation type error", &e.to_string());
+                        }
+                        Err(e) => {
+                            show_notice_toast(&app_h, "Dictation error", &e.to_string());
+                        }
+                    }
+                }
+            },
+            None => {
+                let _ = open_notes_with_text(&app_h, Some(STUB_DICTATION_TEXT.to_string()));
+            }
+        }
+    });
 }
 
 fn toggle_mascot_and_panel(app: &tauri::AppHandle) {
@@ -279,9 +709,214 @@ fn mascot_ready(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Doc
         .unwrap_or_default();
     position_mascot(&app, &cfg);
     if let Some(win) = app.get_webview_window("mascot") {
+        apply_no_activate_window(&win);
         let _ = win.show();
     }
     cfg.dock_edge
+}
+
+#[tauri::command]
+fn toggle_menu(app: tauri::AppHandle) {
+    open_or_toggle_menu(&app);
+}
+
+#[tauri::command]
+fn close_menu(app: tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("menu") {
+        let _ = win.close();
+    }
+    let _ = app.emit_to("mascot", "mascot:dock", ());
+}
+
+#[tauri::command]
+fn menu_ready(state: tauri::State<'_, AppState>) -> ShortcutSummary {
+    let cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+    ShortcutSummary {
+        dictate_hotkey: cfg.dictate_hotkey,
+        ask_hotkey: cfg.ask_hotkey,
+        do_hotkey: cfg.do_hotkey,
+    }
+}
+
+#[tauri::command]
+fn menu_action(app: tauri::AppHandle, action: String) {
+    if let Some(win) = app.get_webview_window("menu") {
+        let _ = win.close();
+    }
+    let app_h = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        match action.as_str() {
+            "dictate" => trigger_dictate(&app_h, true),
+            "ask" | "do" => {
+                let _ = open_or_focus_panel(&app_h, false);
+            }
+            "capture" => trigger_region_capture(&app_h),
+            "settings" => {
+                let _ = open_settings_window(&app_h);
+            }
+            _ => {}
+        }
+    });
+}
+
+#[tauri::command]
+fn listening_ready(state: tauri::State<'_, AppState>) -> ListeningStatePayload {
+    let phase = state
+        .dictation_phase
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "listening".to_string());
+    let target_title = state
+        .captured_target
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|t| t.title.clone()));
+    ListeningStatePayload {
+        phase,
+        target_title,
+    }
+}
+
+#[tauri::command]
+fn stop_dictation(state: tauri::State<'_, AppState>) {
+    if let Ok(mut tx_opt) = state.dictation_stop_tx.lock()
+        && let Some(tx) = tx_opt.take()
+    {
+        let _ = tx.send(());
+    }
+}
+
+#[tauri::command]
+fn cancel_dictation(app: tauri::AppHandle, state: tauri::State<'_, AppState>) {
+    state.dictation_cancel.store(true, Ordering::Relaxed);
+    if let Ok(mut tx_opt) = state.dictation_stop_tx.lock()
+        && let Some(tx) = tx_opt.take()
+    {
+        let _ = tx.send(());
+    }
+    if let Some(w) = app.get_webview_window("listening") {
+        let _ = w.close();
+    }
+    let _ = app.emit_to("mascot", "mascot:listening", false);
+}
+
+fn build_settings_snapshot(cfg: &AppConfig) -> SettingsSnapshot {
+    SettingsSnapshot {
+        active_provider: cfg.active_provider.clone(),
+        gemini_model: cfg.gemini_model.clone(),
+        groq_model: cfg.groq_model.clone(),
+        has_gemini_key: has_api_key("gemini"),
+        has_groq_key: has_api_key("groq"),
+        dictate_hotkey: cfg.dictate_hotkey.clone(),
+        ask_hotkey: cfg.ask_hotkey.clone(),
+        do_hotkey: cfg.do_hotkey.clone(),
+        capture_hotkey: cfg.capture_hotkey.clone(),
+        toggle_hotkey: cfg.toggle_hotkey.clone(),
+        dock_edge: cfg.dock_edge,
+        app_allow_list: cfg.app_allow_list.clone(),
+        conflicts: shortcut_conflicts(cfg),
+    }
+}
+
+fn register_all_shortcuts(app: &tauri::AppHandle, cfg: &AppConfig) {
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    for chord in [
+        cfg.toggle_hotkey.as_str(),
+        cfg.dictate_hotkey.as_str(),
+        cfg.ask_hotkey.as_str(),
+        cfg.do_hotkey.as_str(),
+        cfg.capture_hotkey.as_str(),
+    ] {
+        let trimmed = chord.trim();
+        if !trimmed.is_empty() {
+            let _ = gs.register(trimmed);
+        }
+    }
+}
+
+#[tauri::command]
+async fn open_settings(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let _ = open_settings_window(&app);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn settings_ready(state: tauri::State<'_, AppState>) -> Result<SettingsSnapshot, String> {
+    if let Ok(mut t) = state.settings_last_activity.lock() {
+        *t = Instant::now();
+    }
+    let cfg = state
+        .config
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|_| "config lock poisoned")?;
+    Ok(build_settings_snapshot(&cfg))
+}
+
+#[tauri::command]
+fn save_settings(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    payload: SaveSettingsPayload,
+) -> Result<SettingsSnapshot, String> {
+    let updated = {
+        let mut guard = state.config.lock().map_err(|_| "config lock poisoned")?;
+        guard.active_provider = payload.active_provider;
+        guard.gemini_model = payload.gemini_model;
+        guard.groq_model = payload.groq_model;
+        guard.dictate_hotkey = payload.dictate_hotkey;
+        guard.ask_hotkey = payload.ask_hotkey;
+        guard.do_hotkey = payload.do_hotkey;
+        guard.capture_hotkey = payload.capture_hotkey;
+        guard.toggle_hotkey = payload.toggle_hotkey;
+        guard.dock_edge = payload.dock_edge;
+        guard.app_allow_list = payload.app_allow_list;
+        *guard = guard.clone().sanitized();
+        guard.clone()
+    };
+    if let Ok(mut t) = state.settings_last_activity.lock() {
+        *t = Instant::now();
+    }
+    if let Ok(mut p) = state.panel.lock() {
+        p.provider = LlmProvider::from_str_lossy(&updated.active_provider);
+    }
+    save_config_to(&config_path(), &updated).map_err(|e| e.to_string())?;
+    position_mascot(&app, &updated);
+    position_panel(&app, &updated);
+    let _ = app.emit_to("mascot", "mascot:dock-edge", updated.dock_edge);
+    register_all_shortcuts(&app, &updated);
+    Ok(build_settings_snapshot(&updated))
+}
+
+#[tauri::command]
+fn close_settings(app: tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = w.close();
+    }
+}
+
+#[tauri::command]
+fn notes_ready(state: tauri::State<'_, AppState>) -> Option<String> {
+    if let Ok(mut t) = state.notes_last_activity.lock() {
+        *t = Instant::now();
+    }
+    state
+        .notes_pending_text
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+}
+
+#[tauri::command]
+fn close_notes(app: tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("notes") {
+        let _ = w.close();
+    }
 }
 
 #[tauri::command]
@@ -939,9 +1574,6 @@ fn spawn_idle_panel_reaper(app: tauri::AppHandle) {
         let mut interval = tokio::time::interval(Duration::from_secs(5));
         loop {
             interval.tick().await;
-            let Some(panel) = app.get_webview_window("panel") else {
-                continue;
-            };
             let state = app.state::<AppState>();
             let idle_limit = state
                 .config
@@ -949,21 +1581,48 @@ fn spawn_idle_panel_reaper(app: tauri::AppHandle) {
                 .map(|c| c.panel_idle_destroy_secs)
                 .unwrap_or(60)
                 .max(10);
-            let should_close = state
-                .panel
-                .lock()
-                .map(|p| !p.streaming && p.last_activity.elapsed() >= Duration::from_secs(idle_limit))
-                .unwrap_or(false);
-            if should_close {
-                let _ = panel.close();
-                let _ = app.emit_to("mascot", "mascot:dock", ());
+
+            if let Some(panel) = app.get_webview_window("panel") {
+                let should_close = state
+                    .panel
+                    .lock()
+                    .map(|p| !p.streaming && p.last_activity.elapsed() >= Duration::from_secs(idle_limit))
+                    .unwrap_or(false);
+                if should_close {
+                    let _ = panel.close();
+                    let _ = app.emit_to("mascot", "mascot:dock", ());
+                }
+            }
+
+            if let Some(settings_win) = app.get_webview_window("settings") {
+                let should_close = state
+                    .settings_last_activity
+                    .lock()
+                    .map(|t| t.elapsed() >= Duration::from_secs(idle_limit))
+                    .unwrap_or(false);
+                if should_close {
+                    let _ = settings_win.close();
+                }
+            }
+
+            if let Some(notes_win) = app.get_webview_window("notes") {
+                let should_close = state
+                    .notes_last_activity
+                    .lock()
+                    .map(|t| t.elapsed() >= Duration::from_secs(idle_limit))
+                    .unwrap_or(false);
+                if should_close {
+                    let _ = notes_win.close();
+                }
             }
         }
     });
 }
 
 fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open Mini Jarvis", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Ask Mini Jarvis", true, None::<&str>)?;
+    let dictate = MenuItem::with_id(app, "dictate", "Dictate", true, None::<&str>)?;
+    let notes = MenuItem::with_id(app, "notes", "Notes", true, None::<&str>)?;
     let capture = MenuItem::with_id(app, "capture", "Capture region", true, None::<&str>)?;
     let mute = CheckMenuItem::with_id(app, "mute", "Mute voice", true, initial_muted, None::<&str>)?;
     let dock_left = MenuItem::with_id(app, "dock_left", "Dock on left edge", true, None::<&str>)?;
@@ -975,6 +1634,8 @@ fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
         app,
         &[
             &open,
+            &dictate,
+            &notes,
             &capture,
             &mute,
             &PredefinedMenuItem::separator(app)?,
@@ -993,10 +1654,13 @@ fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "open" => toggle_mascot_and_panel(app),
+            "dictate" => trigger_dictate(app, false),
+            "notes" => {
+                let _ = open_notes_with_text(app, None);
+            }
             "capture" => trigger_region_capture(app),
             "settings" => {
-                let _ = app.emit_to("mascot", "mascot:open", ());
-                let _ = open_or_focus_panel(app, true);
+                let _ = open_settings_window(app);
             }
             "mute" => {
                 let state = app.state::<AppState>();
@@ -1031,7 +1695,7 @@ fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
                 ..
             } = event
             {
-                toggle_mascot_and_panel(tray.app_handle());
+                open_or_toggle_menu(tray.app_handle());
             }
         });
 
@@ -1043,10 +1707,16 @@ fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
     Ok(())
 }
 
+fn matches_chord(shortcut: &tauri_plugin_global_shortcut::Shortcut, chord: &str) -> bool {
+    chord
+        .trim()
+        .parse::<tauri_plugin_global_shortcut::Shortcut>()
+        .map(|parsed| parsed == *shortcut)
+        .unwrap_or(false)
+}
+
 fn main() {
     let initial_cfg = load_config_from(&config_path()).unwrap_or_default();
-    let initial_hotkey = initial_cfg.toggle_hotkey.clone();
-    let initial_capture_hotkey = initial_cfg.capture_hotkey.clone();
     let initial_muted = initial_cfg.muted;
     let initial_provider = LlmProvider::from_str_lossy(&initial_cfg.active_provider);
 
@@ -1057,8 +1727,16 @@ fn main() {
             transport: ReqwestTransport::new(),
             captured_screen: Mutex::new(None),
             captured_bmp: Mutex::new(None),
+            captured_target: Mutex::new(None),
             last_external_target: Mutex::new(None),
             typing_cancel: Arc::new(AtomicBool::new(false)),
+            dictation_active: Arc::new(AtomicBool::new(false)),
+            dictation_cancel: Arc::new(AtomicBool::new(false)),
+            dictation_stop_tx: Mutex::new(None),
+            dictation_phase: Mutex::new("listening".to_string()),
+            notes_pending_text: Mutex::new(None),
+            settings_last_activity: Mutex::new(Instant::now()),
+            notes_last_activity: Mutex::new(Instant::now()),
         })
         .register_uri_scheme_protocol("capture", |ctx, _req| {
             let state = ctx.app_handle().state::<AppState>();
@@ -1076,7 +1754,7 @@ fn main() {
                 .unwrap_or_else(|_| Response::new(Vec::new()))
         })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            toggle_mascot_and_panel(app);
+            open_or_toggle_menu(app);
         }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -1085,53 +1763,69 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler({
-                    let cap_hk = initial_capture_hotkey.clone();
-                    move |app, shortcut, event| {
-                        if event.state() == ShortcutState::Pressed {
-                            let s = shortcut.to_string();
-                            if s.eq_ignore_ascii_case(&cap_hk)
-                                || (shortcut.mods.contains(tauri_plugin_global_shortcut::Modifiers::CONTROL)
-                                    && shortcut.mods.contains(tauri_plugin_global_shortcut::Modifiers::SHIFT)
-                                    && shortcut.key == tauri_plugin_global_shortcut::Code::KeyS)
-                            {
-                                trigger_region_capture(app);
-                            } else {
-                                toggle_mascot_and_panel(app);
-                            }
-                        }
+                .with_handler(move |app, shortcut, event| {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    let cfg = app
+                        .state::<AppState>()
+                        .config
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_default();
+                    if matches_chord(shortcut, &cfg.dictate_hotkey) {
+                        trigger_dictate(app, false);
+                    } else if matches_chord(shortcut, &cfg.ask_hotkey) {
+                        let _ = app.emit_to("mascot", "mascot:open", ());
+                        let _ = open_or_focus_panel(app, false);
+                    } else if matches_chord(shortcut, &cfg.do_hotkey) {
+                        let _ = app.emit_to("mascot", "mascot:open", ());
+                        let _ = open_or_focus_panel(app, false);
+                    } else if matches_chord(shortcut, &cfg.capture_hotkey) {
+                        trigger_region_capture(app);
+                    } else if matches_chord(shortcut, &cfg.toggle_hotkey) {
+                        open_or_toggle_menu(app);
                     }
                 })
                 .build(),
         )
         .on_window_event(|window, event| {
-            if window.label() == "panel" {
-                let state = window.app_handle().state::<AppState>();
+            let label = window.label();
+            let state = window.app_handle().state::<AppState>();
+            if label == "panel" {
                 if let Ok(mut p) = state.panel.lock() {
                     p.touch();
                 }
+            } else if label == "settings" {
+                if let Ok(mut t) = state.settings_last_activity.lock() {
+                    *t = Instant::now();
+                }
+            } else if label == "notes" {
+                if let Ok(mut t) = state.notes_last_activity.lock() {
+                    *t = Instant::now();
+                }
             }
-            if window.label() == "mascot" && matches!(event, WindowEvent::Focused(false)) {
+            if label == "mascot" && matches!(event, WindowEvent::Focused(false)) {
                 let app = window.app_handle();
-                if app.get_webview_window("panel").is_none() {
+                if app.get_webview_window("panel").is_none()
+                    && app.get_webview_window("menu").is_none()
+                {
                     let _ = window.emit("mascot:dock", ());
                 }
             }
         })
         .setup(move |app| {
             setup_tray(app, initial_muted)?;
-            let _ = app.global_shortcut().register(initial_hotkey.as_str());
-            let _ = app
-                .global_shortcut()
-                .register(initial_capture_hotkey.as_str());
             let cfg = app
                 .state::<AppState>()
                 .config
                 .lock()
                 .map(|g| g.clone())
                 .unwrap_or_default();
+            register_all_shortcuts(app.handle(), &cfg);
             position_mascot(app.handle(), &cfg);
             if let Some(win) = app.get_webview_window("mascot") {
+                apply_no_activate_window(&win);
                 let _ = win.show();
             }
             spawn_idle_panel_reaper(app.handle().clone());
@@ -1140,6 +1834,19 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             health_check,
             mascot_ready,
+            toggle_menu,
+            close_menu,
+            menu_ready,
+            menu_action,
+            listening_ready,
+            stop_dictation,
+            cancel_dictation,
+            open_settings,
+            settings_ready,
+            save_settings,
+            close_settings,
+            notes_ready,
+            close_notes,
             panel_ready,
             set_dock_config,
             toggle_panel,

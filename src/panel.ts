@@ -38,14 +38,10 @@ interface PanelSnapshot {
   result: ResultCardSnapshot | null;
 }
 
-interface KeyStatus {
-  gemini_configured: boolean;
-  groq_configured: boolean;
-}
-
 const segButtons = document.querySelectorAll<HTMLButtonElement>("#seg button");
 const segi = document.getElementById("segi") as HTMLElement | null;
 const gearBtn = document.getElementById("gear-btn") as HTMLButtonElement | null;
+const clearChatBtn = document.getElementById("clear-chat") as HTMLButtonElement | null;
 const closeBtn = document.getElementById("close-btn") as HTMLButtonElement | null;
 const chatView = document.getElementById("chat-view") as HTMLElement | null;
 const resultView = document.getElementById("result-view") as HTMLElement | null;
@@ -54,24 +50,14 @@ const resOut = document.getElementById("res-out") as HTMLDivElement | null;
 const resBack = document.getElementById("res-back") as HTMLButtonElement | null;
 const resCopy = document.getElementById("res-copy") as HTMLButtonElement | null;
 const resType = document.getElementById("res-type") as HTMLButtonElement | null;
-const settingsView = document.getElementById("settings-view") as HTMLElement | null;
 const msgsEl = document.getElementById("msgs") as HTMLDivElement | null;
 const form = document.getElementById("prompt-form") as HTMLFormElement | null;
 const input = document.getElementById("q") as HTMLInputElement | null;
 const sendBtn = document.getElementById("snd") as HTMLButtonElement | null;
 const stopBtn = document.getElementById("stop-btn") as HTMLButtonElement | null;
-const keyGemini = document.getElementById("key-gemini") as HTMLInputElement | null;
-const keyGroq = document.getElementById("key-groq") as HTMLInputElement | null;
-const chkGemini = document.getElementById("chk-gemini") as SVGElement | null;
-const chkGroq = document.getElementById("chk-groq") as SVGElement | null;
-const saveKeysBtn = document.getElementById("save-keys") as HTMLButtonElement | null;
-const clearChatBtn = document.getElementById("clear-chat") as HTMLButtonElement | null;
-const keyStatusEl = document.getElementById("key-status") as HTMLSpanElement | null;
-const dockRightToggle = document.getElementById("dock-right") as HTMLInputElement | null;
 
 let streaming = false;
 let messages: ChatMessage[] = [];
-let showSettings = false;
 let resultCard: ResultCardSnapshot | null = null;
 
 function setProviderUi(provider: Provider): void {
@@ -88,22 +74,16 @@ function setStreamingUi(isStreaming: boolean): void {
   if (stopBtn) stopBtn.hidden = !isStreaming;
 }
 
-function setSettingsOpen(open: boolean): void {
-  showSettings = open;
-  if (chatView) chatView.hidden = open || resultCard !== null;
-  if (resultView) resultView.hidden = open || resultCard === null;
-  if (settingsView) settingsView.hidden = !open;
+function syncActiveView(): void {
+  const showResult = resultCard !== null;
+  if (chatView) chatView.hidden = showResult;
+  if (resultView) resultView.hidden = !showResult;
 }
 
 function renderResultCard(): void {
   if (!resultView || !resOut || !resAction) return;
-  if (!resultCard) {
-    setSettingsOpen(showSettings);
-    return;
-  }
-  if (chatView) chatView.hidden = true;
-  if (settingsView) settingsView.hidden = true;
-  resultView.hidden = false;
+  syncActiveView();
+  if (!resultCard) return;
   resAction.textContent = resultCard.action.toUpperCase();
 
   if (resultCard.streaming && !resultCard.text) {
@@ -112,17 +92,6 @@ function renderResultCard(): void {
     resOut.textContent = friendlyError(resultCard.error, resultCard.error_message);
   } else {
     resOut.textContent = resultCard.text;
-  }
-}
-
-function updateKeyChecks(status: KeyStatus): void {
-  chkGemini?.toggleAttribute("hidden", !status.gemini_configured);
-  chkGroq?.toggleAttribute("hidden", !status.groq_configured);
-  if (keyGemini && status.gemini_configured && !keyGemini.value) {
-    keyGemini.placeholder = "Gemini key saved (paste to replace)";
-  }
-  if (keyGroq && status.groq_configured && !keyGroq.value) {
-    keyGroq.placeholder = "Groq key saved (paste to replace)";
   }
 }
 
@@ -149,7 +118,7 @@ function renderMessages(): void {
   if (messages.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = "Ask Gemini or Groq anything, or open Settings (gear) to configure your API keys.";
+    empty.textContent = "Ask Gemini or Groq anything, or open Settings (gear) to configure API keys.";
     msgsEl.append(empty);
     return;
   }
@@ -182,7 +151,7 @@ function renderMessages(): void {
       retryBtn.textContent = m.error === "invalid_key" ? "Settings" : "Retry";
       retryBtn.onclick = () => {
         if (m.error === "invalid_key") {
-          setSettingsOpen(true);
+          void invoke("open_settings");
         } else {
           void retryLast();
         }
@@ -223,14 +192,8 @@ async function rehydrate(): Promise<void> {
   setProviderUi(snap.provider);
   setStreamingUi(snap.streaming);
   messages = snap.messages;
-  updateKeyChecks({
-    gemini_configured: snap.gemini_configured,
-    groq_configured: snap.groq_configured,
-  });
-  if (dockRightToggle) {
-    dockRightToggle.checked = snap.dock_edge === "right";
-  }
   resultCard = snap.result;
+  syncActiveView();
   renderMessages();
   if (resultCard) renderResultCard();
 }
@@ -244,7 +207,15 @@ segButtons.forEach((btn) => {
 });
 
 gearBtn?.addEventListener("click", () => {
-  setSettingsOpen(!showSettings);
+  void invoke("open_settings");
+});
+
+clearChatBtn?.addEventListener("click", () => {
+  void invoke("clear_chat").then(() => {
+    messages = [];
+    setStreamingUi(false);
+    renderMessages();
+  });
 });
 
 closeBtn?.addEventListener("click", () => {
@@ -253,49 +224,6 @@ closeBtn?.addEventListener("click", () => {
 
 stopBtn?.addEventListener("click", () => {
   void invoke("cancel_chat_stream");
-});
-
-saveKeysBtn?.addEventListener("click", () => {
-  void (async () => {
-    let status: KeyStatus | null = null;
-    if (keyGemini?.value.trim()) {
-      status = await invoke<KeyStatus>("save_api_key", {
-        provider: "gemini",
-        key: keyGemini.value,
-      });
-      keyGemini.value = "";
-    }
-    if (keyGroq?.value.trim()) {
-      status = await invoke<KeyStatus>("save_api_key", {
-        provider: "groq",
-        key: keyGroq.value,
-      });
-      keyGroq.value = "";
-    }
-    if (status) {
-      updateKeyChecks(status);
-      if (keyStatusEl) {
-        keyStatusEl.textContent = "Saved";
-        setTimeout(() => {
-          if (keyStatusEl) keyStatusEl.textContent = "";
-        }, 1600);
-      }
-    }
-  })();
-});
-
-clearChatBtn?.addEventListener("click", () => {
-  void invoke("clear_chat").then(() => {
-    messages = [];
-    setStreamingUi(false);
-    setSettingsOpen(false);
-    renderMessages();
-  });
-});
-
-dockRightToggle?.addEventListener("change", () => {
-  const edge = dockRightToggle.checked ? "right" : "left";
-  void invoke("set_dock_config", { edge, verticalRatio: null });
 });
 
 form?.addEventListener("submit", (e) => {
@@ -337,11 +265,7 @@ form?.addEventListener("submit", (e) => {
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    if (showSettings) {
-      setSettingsOpen(false);
-    } else {
-      void getCurrentWindow().close();
-    }
+    void getCurrentWindow().close();
   }
 });
 
@@ -371,7 +295,7 @@ void listen<{ id: number; kind: ErrorKind; message: string }>("panel:error", (ev
 resBack?.addEventListener("click", () => {
   resultCard = null;
   void invoke("clear_result_card");
-  setSettingsOpen(false);
+  syncActiveView();
 });
 
 resCopy?.addEventListener("click", () => {
@@ -426,12 +350,11 @@ void listen<{ kind: ErrorKind; message: string }>("panel:result-error", (event) 
 });
 
 void listen("panel:open-settings", () => {
-  setSettingsOpen(true);
+  void invoke("open_settings");
 });
 
 void rehydrate().then(() =>
-  invoke<boolean>("panel_ready").then((openSettings) => {
-    if (openSettings) setSettingsOpen(true);
-    if (!openSettings) input?.focus();
+  invoke<boolean>("panel_ready").then(() => {
+    input?.focus();
   })
 );

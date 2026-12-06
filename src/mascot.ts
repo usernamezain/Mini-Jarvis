@@ -15,7 +15,7 @@ function setDockEdge(edge: "left" | "right"): void {
 }
 
 mas?.addEventListener("click", () => {
-  void invoke("toggle_panel");
+  void invoke("toggle_menu");
 });
 
 window.addEventListener("keydown", (e) => {
@@ -35,6 +35,11 @@ void listen("mascot:toggle", () => {
 
 void listen("mascot:dock", () => {
   setSlideOut(false);
+});
+
+void listen<boolean>("mascot:listening", (event) => {
+  mas?.classList.toggle("listening", Boolean(event.payload));
+  setSlideOut(Boolean(event.payload));
 });
 
 void listen<"left" | "right">("mascot:dock-edge", (event) => {

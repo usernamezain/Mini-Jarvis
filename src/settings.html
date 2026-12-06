@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mini Jarvis Settings</title>
+    <link rel="stylesheet" href="./settings.css" />
+  </head>
+  <body>
+    <main class="settings-shell">
+      <header class="settings-head">
+        <div class="title-wrap">
+          <span class="dot" aria-hidden="true"></span>
+          <h1>Settings</h1>
+        </div>
+        <button class="close-btn" id="close-btn" type="button" title="Close">✕</button>
+      </header>
+
+      <div class="settings-scroll">
+        <section class="group">
+          <h2>AI Provider &amp; Models</h2>
+          <label class="field">
+            <span>Active Provider</span>
+            <select id="provider-select">
+              <option value="gemini">Gemini</option>
+              <option value="groq">Groq</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Gemini Model</span>
+            <input id="gemini-model" type="text" placeholder="gemini-3.5-flash-lite" />
+          </label>
+          <label class="field">
+            <span>Groq Model</span>
+            <input id="groq-model" type="text" placeholder="llama-3.1-8b-instant" />
+          </label>
+        </section>
+
+        <section class="group">
+          <h2>API Keys (Windows Credential Manager)</h2>
+          <label class="field">
+            <span>Gemini API Key <em class="badge" id="gem-badge">Not set</em></span>
+            <input id="gemini-key" type="password" placeholder="AIza..." autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>Groq API Key <em class="badge" id="groq-badge">Not set</em></span>
+            <input id="groq-key" type="password" placeholder="gsk_..." autocomplete="off" />
+          </label>
+          <div class="row-actions">
+            <button class="btn-secondary" id="save-keys-btn" type="button">Save Keys</button>
+            <span class="status-msg" id="keys-status"></span>
+          </div>
+        </section>
+
+        <section class="group">
+          <h2>Global Shortcuts</h2>
+          <div class="conflict-banner hidden" id="conflict-banner"></div>
+          <label class="field">
+            <span>Dictate</span>
+            <input id="sc-dictate" type="text" placeholder="CommandOrControl+Alt+D" />
+          </label>
+          <label class="field">
+            <span>Ask</span>
+            <input id="sc-ask" type="text" placeholder="CommandOrControl+Shift+A" />
+          </label>
+          <label class="field">
+            <span>Do</span>
+            <input id="sc-do" type="text" placeholder="CommandOrControl+Shift+K" />
+          </label>
+          <label class="field">
+            <span>Capture</span>
+            <input id="sc-capture" type="text" placeholder="CommandOrControl+Shift+S" />
+          </label>
+          <label class="field">
+            <span>Toggle Mascot Menu</span>
+            <input id="sc-toggle" type="text" placeholder="CommandOrControl+Shift+Space" />
+          </label>
+        </section>
+
+        <section class="group">
+          <h2>Mascot &amp; Target Allow-List</h2>
+          <label class="field">
+            <span>Dock Edge</span>
+            <select id="dock-edge">
+              <option value="right">Right</option>
+              <option value="left">Left</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Target Allow-List (optional, comma-separated titles)</span>
+            <input id="allow-list" type="text" placeholder="Leave empty to allow all non-elevated apps" />
+          </label>
+        </section>
+      </div>
+
+      <footer class="settings-foot">
+        <span class="status-msg" id="save-status"></span>
+        <button class="btn-primary" id="save-settings-btn" type="button">Save Settings</button>
+      </footer>
+    </main>
+    <script type="module" src="./settings.ts"></script>
+  </body>
+</html>

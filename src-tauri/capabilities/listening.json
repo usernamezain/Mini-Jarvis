@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability",
+  "identifier": "listening-capability",
+  "description": "Minimal permissions for the non-activating listening waveform window",
+  "windows": ["listening"],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-close"
+  ]
+}

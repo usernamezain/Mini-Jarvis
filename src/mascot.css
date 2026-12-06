@@ -180,6 +180,27 @@ body.edge-left .bub.on {
   }
 }
 
+@keyframes listen-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px #8fa6ff55, 0 0 22px #8fa6ff44;
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 5px #8fa6ff88, 0 0 32px #8fa6ff77;
+    transform: scale(1.06);
+  }
+}
+
+.mas.listening {
+  animation: listen-pulse 1.1s ease-in-out infinite;
+}
+
+.mas.listening .ey u {
+  background: var(--ac2);
+  box-shadow: 0 0 10px var(--ac);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mas,
   .ey u {
