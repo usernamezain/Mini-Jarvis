@@ -12,23 +12,52 @@
         <div class="title-wrap">
           <span class="dot" aria-hidden="true"></span>
           <h1>Notes</h1>
-          <span class="sub">Dictation fallback</span>
+          <select id="recent-select" class="recent-select" title="Recent notes"></select>
+          <button class="icon-btn" id="new-note-btn" type="button" title="New note">+</button>
         </div>
         <button class="close-btn" id="close-btn" type="button" title="Close">✕</button>
       </header>
+
+      <div class="toolbar" role="toolbar" aria-label="Formatting toolbar">
+        <button class="tb" data-cmd="bold" type="button" title="Bold"><b>B</b></button>
+        <button class="tb" data-cmd="italic" type="button" title="Italic"><i>I</i></button>
+        <button class="tb" data-cmd="underline" type="button" title="Underline"><u>U</u></button>
+        <button class="tb" id="tb-inline-code" type="button" title="Inline code">&lt;/&gt;</button>
+        <span class="tb-sep"></span>
+        <button class="tb" data-cmd="insertUnorderedList" type="button" title="Bullet list">• List</button>
+        <button class="tb" data-cmd="insertOrderedList" type="button" title="Numbered list">1. List</button>
+        <button class="tb" id="tb-quote" type="button" title="Quote">❝</button>
+        <button class="tb" id="tb-codeblock" type="button" title="Code block">{ }</button>
+        <span class="tb-sep"></span>
+        <button class="tb" id="tb-font-minus" type="button" title="Decrease font size">A-</button>
+        <button class="tb" id="tb-font-plus" type="button" title="Increase font size">A+</button>
+        <select id="tb-font-family" class="tb-select" title="Font family">
+          <option value="Segoe UI, Inter, system-ui, sans-serif">Sans</option>
+          <option value="Georgia, Cambria, serif">Serif</option>
+          <option value="Consolas, monospace">Mono</option>
+        </select>
+        <span class="tb-sep"></span>
+        <button class="tb" id="tb-mirror" type="button" title="Mirror dimension (180° inverted writing)" aria-pressed="false">Mirror</button>
+        <button class="tb tb-play" id="tb-play" type="button" title="Read aloud (Kokoro-82M)">▶ Play</button>
+      </div>
+
       <div
         id="editor"
         class="notes-editor"
         contenteditable="true"
         role="textbox"
         aria-multiline="true"
-        data-placeholder="Dictated text appears here..."
+        data-placeholder="Write or dictate notes here (autosaved)..."
       ></div>
+
       <footer class="notes-foot">
-        <span class="status" id="notes-status">Ready</span>
+        <span class="status" id="notes-status">Autosaved</span>
         <div class="foot-actions">
-          <button class="btn-secondary" id="copy-btn" type="button">Copy Plain</button>
-          <button class="btn-primary" id="clear-btn" type="button">Clear</button>
+          <button class="btn-secondary" id="copy-rich-btn" type="button">Copy Rich</button>
+          <button class="btn-secondary" id="copy-plain-btn" type="button">Copy Plain</button>
+          <button class="btn-primary" id="send-app-btn" type="button" title="Type into previous app">Send to App</button>
+          <button class="btn-secondary" id="clear-btn" type="button">Clear</button>
+          <button class="btn-secondary hidden" id="undo-btn" type="button">Undo</button>
         </div>
       </footer>
     </main>

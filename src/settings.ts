@@ -40,6 +40,7 @@ const kokoroVoiceSel = document.getElementById("kokoro-voice") as HTMLSelectElem
 const autoSpeakChk = document.getElementById("auto-speak") as HTMLInputElement;
 const conflictBanner = document.getElementById("conflict-banner") as HTMLDivElement;
 const keysStatus = document.getElementById("keys-status") as HTMLSpanElement;
+const modelsStatus = document.getElementById("models-status") as HTMLSpanElement;
 const saveStatus = document.getElementById("save-status") as HTMLSpanElement;
 
 function applyState(s: SettingsState): void {
@@ -134,6 +135,19 @@ document.getElementById("save-settings-btn")?.addEventListener("click", async ()
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     void invoke("close_settings");
+  }
+});
+
+document.getElementById("download-models-btn")?.addEventListener("click", async () => {
+  modelsStatus.textContent = "Downloading Whisper + Kokoro...";
+  modelsStatus.className = "status-msg";
+  try {
+    await invoke("download_local_models");
+    modelsStatus.textContent = "Models ready";
+    modelsStatus.className = "status-msg ok";
+  } catch (err) {
+    modelsStatus.textContent = String(err);
+    modelsStatus.className = "status-msg err";
   }
 });
 

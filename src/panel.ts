@@ -49,6 +49,7 @@ const resOut = document.getElementById("res-out") as HTMLDivElement | null;
 const resBack = document.getElementById("res-back") as HTMLButtonElement | null;
 const resCopy = document.getElementById("res-copy") as HTMLButtonElement | null;
 const resType = document.getElementById("res-type") as HTMLButtonElement | null;
+const resSpeak = document.getElementById("res-speak") as HTMLButtonElement | null;
 const msgsEl = document.getElementById("msgs") as HTMLDivElement | null;
 const form = document.getElementById("prompt-form") as HTMLFormElement | null;
 const input = document.getElementById("q") as HTMLInputElement | null;
@@ -167,9 +168,18 @@ function renderMessages(): void {
       const speakBtn = document.createElement("button");
       speakBtn.type = "button";
       speakBtn.className = "ans-btn";
-      speakBtn.textContent = "Speak (M7)";
-      speakBtn.disabled = true;
-      speakBtn.title = "Kokoro-82M voice activates in M7";
+      speakBtn.textContent = "Speak";
+      speakBtn.title = "Read aloud with Kokoro-82M";
+      speakBtn.onclick = () => {
+        speakBtn.textContent = "Speaking...";
+        void invoke("speak_text", { text: m.text })
+          .catch((err) => {
+            speakBtn.title = String(err);
+          })
+          .finally(() => {
+            speakBtn.textContent = "Speak";
+          });
+      };
 
       actions.append(typeBtn, copyBtn, speakBtn);
       bubble.append(actions);
@@ -347,6 +357,13 @@ resType?.addEventListener("click", () => {
   if (!resultCard?.text) return;
   void invoke("type_text", { text: resultCard.text }).catch((err) => {
     if (resOut) resOut.textContent = `${resultCard?.text}\n\n[Type error: ${String(err)}]`;
+  });
+});
+
+resSpeak?.addEventListener("click", () => {
+  if (!resultCard?.text) return;
+  void invoke("speak_text", { text: resultCard.text }).catch((err) => {
+    if (resOut) resOut.textContent = `${resultCard?.text}\n\n[Speak error: ${String(err)}]`;
   });
 });
 

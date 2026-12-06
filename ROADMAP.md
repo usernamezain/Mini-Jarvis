@@ -298,3 +298,7 @@ Format: `YYYY-MM-DD | item ID | what was wrong | corrected statement`
 2026-12-06 | ORDER | Plan order was M3, M4, M5, M6 | Superseded order: R1, M4, M6, R2, M3, M5, M7, M8, M9
 2026-12-06 | R2-A1 | Control "mirror dimension" was PENDING | User clarified: 180-degree / X+Y inverted writing (left-to-right & bottom-to-top rotation, scale(-1, -1)) on the Notes editor
 2026-12-06 | M4 | STARTED | User confirmed next phase; implementing real M4 typing speed/safety/toast + compact Ask/Do floating popup refinement | Keep Ask/Do as compact floating popups and Settings as dedicated window
+2026-12-06 | M4 | DONE | Configurable typing speed, SendInput Unicode, elevation/password/target guards | Verified in M4
+2026-12-06 | M6 | DONE | Local Whisper STT (whisper-rs) + WASAPI mic capture (cpal) + VAD wired into Dictate | User requested steps 4-6
+2026-12-06 | R2 | DONE | Rich Notes window (toolbar, mirror dimension, autosave, recent notes, copy rich/plain, send to app, TTS play) | User requested steps 4-6
+2026-12-06 | M7 | DONE | Local Kokoro-82M ONNX TTS + 24kHz cpal playback + idle model unload + Speak/auto-speak wiring | User requested steps 4-6

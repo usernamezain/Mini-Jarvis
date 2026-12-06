@@ -19,3 +19,10 @@
   - `src-tauri/crates/os_control/src/lib.rs`: added `FocusKind`, `CapturedTarget`, `capture_target_before_ui()`, `is_target_still_valid()`, `apply_no_activate()`, `centered_window_bounds()`.
   - `src-tauri/src/main.rs`: wired `WS_EX_NOACTIVATE` on `mascot`/`menu`/`listening`/`toast`, target capture before UI, dynamic shortcuts, idle reaper for `panel`/`settings`/`notes`, stubbed dictation flow (`STUB_DICTATION_TEXT`).
 - Verified: `npm run build` (864ms) + Windows CI run `47654446174` (`cargo clippy -- -D warnings` clean, 13 unit tests passed, `tauri build --no-bundle` succeeded). Uploaded `mini-jarvis.exe` to `dev-latest` release.
+
+## 2026-12-06 — STEP 3 (M4 Typing Injection + Ask/Do Compact Popup)
+- `src-tauri/crates/os_control/src/lib.rs`: added `type_into_window_with_delay` (`0..=100ms` per batch, `is_target_still_valid` check, `TokenElevation` check, `CurrentIsPassword` check, `Esc` cancel, UTF-16 surrogate pairs).
+- `src-tauri/crates/core/src/lib.rs`: added `theme`, `typing_delay_ms`, `auto_speak_responses`, `kokoro_voice` to `AppConfig` + `sanitized()`.
+- `src/panel.html|css|ts`: reshaped `Ask`/`Do` into compact `360x300` floating popup with no Settings gear button inside, glowing loading shimmer (`Thinking...`), and `Type` / `Copy` / `Speak (M7)` buttons on answers.
+- `src/settings.html|ts`: added Theme, Typing Speed (`5ms`/`18ms`/`40ms`), and Kokoro-82M voice settings (`af_heart` etc., activates in M7).
+- Verified: `npm run build` (483ms) + Windows CI run `47655735204` (`cargo clippy -- -D warnings` clean, 13 unit tests passed, `tauri build --no-bundle` succeeded). Uploaded `mini-jarvis.exe` to `dev-latest`.

@@ -1,12 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use mini_jarvis_ai::local_models::{
+    download_file_if_missing, kokoro_model_path, kokoro_voice_path, split_sentences_for_tts,
+    whisper_model_path, KokoroTtsEngine, WhisperSttEngine, KOKORO_MODEL_URL,
+    KOKORO_VOICE_BASE_URL, ONNXRUNTIME_DLL_FILE, WHISPER_BASE_EN_URL,
+};
 use mini_jarvis_ai::{
     stream_chat, stream_vision, AiErrorKind, ChatRole, ChatTurn, LlmProvider, ReqwestTransport,
     VisionAction,
 };
+use mini_jarvis_audio::{play_pcm_24k_mono, trim_silence_vad, MicRecorder};
 use mini_jarvis_core::{
-    config_path, get_api_key, has_api_key, load_config_from, save_config_to, set_api_key,
-    shortcut_conflicts, AppConfig, DockEdge,
+    app_data_dir, config_path, get_api_key, has_api_key, load_config_from, models_dir,
+    save_config_to, set_api_key, shortcut_conflicts, AppConfig, DockEdge,
 };
 use mini_jarvis_os_control::{
     apply_no_activate, capture_target_before_ui, capture_virtual_screen, centered_window_bounds,
@@ -40,10 +46,8 @@ const PANEL_LOGICAL_W: i32 = 360;
 const PANEL_LOGICAL_H: i32 = 300;
 const SETTINGS_LOGICAL_W: i32 = 430;
 const SETTINGS_LOGICAL_H: i32 = 560;
-const NOTES_LOGICAL_W: i32 = 460;
-const NOTES_LOGICAL_H: i32 = 380;
-
-const STUB_DICTATION_TEXT: &str = "Mini Jarvis dictation check: local Whisper wires in STEP 4.";
+const NOTES_LOGICAL_W: i32 = 540;
+const NOTES_LOGICAL_H: i32 = 440;
 
 #[derive(Debug, Clone, Serialize)]
 struct ChatMessage {
@@ -157,6 +161,25 @@ struct AppState {
     notes_pending_text: Mutex<Option<String>>,
     settings_last_activity: Mutex<Instant>,
     notes_last_activity: Mutex<Instant>,
+    whisper_engine: Arc<Mutex<Option<WhisperSttEngine>>>,
+    whisper_last_used: Arc<Mutex<Instant>>,
+    kokoro_engine: Arc<Mutex<Option<KokoroTtsEngine>>>,
+    kokoro_last_used: Arc<Mutex<Instant>>,
+    tts_cancel: Arc<AtomicBool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct NoteEntry {
+    id: String,
+    title: String,
+    html: String,
+    updated_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct NotesBootstrap {
+    pending_text: Option<String>,
+    notes: Vec<NoteEntry>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -561,8 +584,25 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
             apply_no_activate_window(&win);
         }
 
-        // Stubbed listening window: wait up to 2.2s or until user stops/cancels.
-        let _ = tokio::time::timeout(Duration::from_millis(2200), stop_rx).await;
+        let recorder = match MicRecorder::start() {
+            Ok(r) => Some(r),
+            Err(e) => {
+                if let Some(w) = app_h.get_webview_window("listening") {
+                    let _ = w.close();
+                }
+                let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                state.dictation_active.store(false, Ordering::Relaxed);
+                show_notice_toast(&app_h, "Microphone error", &e.to_string());
+                return;
+            }
+        };
+
+        // Record up to 30s or until user presses Dictate again / clicks Done / presses Esc.
+        let _ = tokio::time::timeout(Duration::from_secs(30), stop_rx).await;
+
+        let audio_16k = recorder
+            .map(|r| r.stop_and_take_16k_mono())
+            .unwrap_or_default();
 
         if state.dictation_cancel.load(Ordering::Relaxed) {
             if let Some(w) = app_h.get_webview_window("listening") {
@@ -586,7 +626,63 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
             },
         );
 
-        tokio::time::sleep(Duration::from_millis(450)).await;
+        let trimmed_pcm: Vec<f32> = trim_silence_vad(&audio_16k, 0.012).to_vec();
+        let transcript = if trimmed_pcm.is_empty() {
+            String::new()
+        } else {
+            let wp = whisper_model_path(&models_dir());
+            if !wp.is_file() {
+                if let Err(e) = download_file_if_missing(WHISPER_BASE_EN_URL, &wp).await {
+                    if let Some(w) = app_h.get_webview_window("listening") {
+                        let _ = w.close();
+                    }
+                    let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                    state.dictation_active.store(false, Ordering::Relaxed);
+                    show_notice_toast(&app_h, "Whisper model download failed", &e.to_string());
+                    return;
+                }
+            }
+            let whisper_arc = state.whisper_engine.clone();
+            let last_used_arc = state.whisper_last_used.clone();
+            let stt_res = tokio::task::spawn_blocking(move || -> Result<String, String> {
+                let mut guard = whisper_arc
+                    .lock()
+                    .map_err(|_| "whisper lock poisoned".to_string())?;
+                if guard.is_none() {
+                    let eng = WhisperSttEngine::load(&wp).map_err(|e| e.to_string())?;
+                    *guard = Some(eng);
+                }
+                if let Ok(mut ts) = last_used_arc.lock() {
+                    *ts = Instant::now();
+                }
+                let eng = guard.as_ref().expect("whisper engine initialized");
+                eng.transcribe_16k_mono(&trimmed_pcm)
+                    .map_err(|e| e.to_string())
+            })
+            .await;
+
+            match stt_res {
+                Ok(Ok(txt)) => txt,
+                Ok(Err(e)) => {
+                    if let Some(w) = app_h.get_webview_window("listening") {
+                        let _ = w.close();
+                    }
+                    let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                    state.dictation_active.store(false, Ordering::Relaxed);
+                    show_notice_toast(&app_h, "Transcription error", &e);
+                    return;
+                }
+                Err(e) => {
+                    if let Some(w) = app_h.get_webview_window("listening") {
+                        let _ = w.close();
+                    }
+                    let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                    state.dictation_active.store(false, Ordering::Relaxed);
+                    show_notice_toast(&app_h, "Transcription error", &e.to_string());
+                    return;
+                }
+            }
+        };
 
         if let Some(w) = app_h.get_webview_window("listening") {
             let _ = w.close();
@@ -594,7 +690,10 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
         let _ = app_h.emit_to("mascot", "mascot:listening", false);
         state.dictation_active.store(false, Ordering::Relaxed);
 
-        if state.dictation_cancel.load(Ordering::Relaxed) {
+        if state.dictation_cancel.load(Ordering::Relaxed) || transcript.trim().is_empty() {
+            if transcript.trim().is_empty() && !state.dictation_cancel.load(Ordering::Relaxed) {
+                show_notice_toast(&app_h, "No speech detected", "Try speaking a bit closer.");
+            }
             return;
         }
 
@@ -626,7 +725,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                     );
                 }
                 FocusKind::NonEditable => {
-                    let _ = open_notes_with_text(&app_h, Some(STUB_DICTATION_TEXT.to_string()));
+                    let _ = open_notes_with_text(&app_h, Some(transcript));
                 }
                 FocusKind::Editable | FocusKind::Uncertain => {
                     if t.focus_kind == FocusKind::Uncertain {
@@ -650,7 +749,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                     let res = tokio::task::spawn_blocking(move || {
                         type_into_window_with_delay(
                             Some(hwnd),
-                            STUB_DICTATION_TEXT,
+                            &transcript,
                             delay_ms,
                             &cancel_flag,
                             |_, _| {},
@@ -669,7 +768,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 }
             },
             None => {
-                let _ = open_notes_with_text(&app_h, Some(STUB_DICTATION_TEXT.to_string()));
+                let _ = open_notes_with_text(&app_h, Some(transcript));
             }
         }
     });
@@ -900,16 +999,82 @@ fn close_settings(app: tauri::AppHandle) {
     }
 }
 
+fn notes_store_path() -> std::path::PathBuf {
+    app_data_dir().join("notes").join("notes.json")
+}
+
+fn load_notes_from_disk() -> Vec<NoteEntry> {
+    let path = notes_store_path();
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn write_notes_to_disk(notes: &[NoteEntry]) -> Result<(), String> {
+    let path = notes_store_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_string_pretty(notes).map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
-fn notes_ready(state: tauri::State<'_, AppState>) -> Option<String> {
+fn notes_bootstrap(state: tauri::State<'_, AppState>) -> NotesBootstrap {
     if let Ok(mut t) = state.notes_last_activity.lock() {
         *t = Instant::now();
     }
-    state
+    let pending_text = state
         .notes_pending_text
         .lock()
         .ok()
-        .and_then(|mut g| g.take())
+        .and_then(|mut g| g.take());
+    NotesBootstrap {
+        pending_text,
+        notes: load_notes_from_disk(),
+    }
+}
+
+#[tauri::command]
+fn list_notes(state: tauri::State<'_, AppState>) -> Vec<NoteEntry> {
+    if let Ok(mut t) = state.notes_last_activity.lock() {
+        *t = Instant::now();
+    }
+    load_notes_from_disk()
+}
+
+#[tauri::command]
+fn save_note(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    title: String,
+    html: String,
+) -> Result<Vec<NoteEntry>, String> {
+    if let Ok(mut t) = state.notes_last_activity.lock() {
+        *t = Instant::now();
+    }
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut notes = load_notes_from_disk();
+    if let Some(existing) = notes.iter_mut().find(|n| n.id == id) {
+        existing.title = title;
+        existing.html = html;
+        existing.updated_at = now_secs;
+    } else {
+        notes.push(NoteEntry {
+            id,
+            title,
+            html,
+            updated_at: now_secs,
+        });
+    }
+    notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    notes.truncate(50);
+    write_notes_to_disk(&notes)?;
+    Ok(notes)
 }
 
 #[tauri::command]
@@ -917,6 +1082,95 @@ fn close_notes(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("notes") {
         let _ = w.close();
     }
+}
+
+async fn speak_text_internal(app: &tauri::AppHandle, text: String) -> Result<(), String> {
+    let trimmed = text.trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let state = app.state::<AppState>();
+    let cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+    if cfg.muted {
+        return Ok(());
+    }
+    state.tts_cancel.store(false, Ordering::Relaxed);
+
+    let mdir = models_dir();
+    let kp = kokoro_model_path(&mdir);
+    let vp = kokoro_voice_path(&mdir, &cfg.kokoro_voice);
+    let voice_url = format!("{KOKORO_VOICE_BASE_URL}/{}.bin", cfg.kokoro_voice);
+    download_file_if_missing(KOKORO_MODEL_URL, &kp)
+        .await
+        .map_err(|e| e.to_string())?;
+    download_file_if_missing(&voice_url, &vp)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let kokoro_arc = state.kokoro_engine.clone();
+    let last_used_arc = state.kokoro_last_used.clone();
+    let cancel_flag = state.tts_cancel.clone();
+    let voice_name = cfg.kokoro_voice.clone();
+
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let sentences = split_sentences_for_tts(&trimmed);
+        for sentence in sentences {
+            if cancel_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            let pcm = {
+                let mut guard = kokoro_arc
+                    .lock()
+                    .map_err(|_| "kokoro lock poisoned".to_string())?;
+                if guard.is_none() {
+                    let eng = KokoroTtsEngine::load(&mdir, &voice_name).map_err(|e| e.to_string())?;
+                    *guard = Some(eng);
+                }
+                if let Ok(mut ts) = last_used_arc.lock() {
+                    *ts = Instant::now();
+                }
+                let eng = guard.as_mut().expect("kokoro engine initialized");
+                eng.synthesize_sentence(&sentence, 1.0)
+                    .map_err(|e| e.to_string())?
+            };
+            play_pcm_24k_mono(&pcm, &cancel_flag).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn speak_text(app: tauri::AppHandle, text: String) -> Result<(), String> {
+    speak_text_internal(&app, text).await
+}
+
+#[tauri::command]
+fn stop_speaking(state: tauri::State<'_, AppState>) {
+    state.tts_cancel.store(true, Ordering::Relaxed);
+}
+
+#[tauri::command]
+async fn download_local_models(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let voice = state
+        .config
+        .lock()
+        .map(|g| g.kokoro_voice.clone())
+        .unwrap_or_else(|_| "af_heart".to_string());
+    let mdir = models_dir();
+    download_file_if_missing(WHISPER_BASE_EN_URL, &whisper_model_path(&mdir))
+        .await
+        .map_err(|e| e.to_string())?;
+    download_file_if_missing(KOKORO_MODEL_URL, &kokoro_model_path(&mdir))
+        .await
+        .map_err(|e| e.to_string())?;
+    let voice_url = format!("{KOKORO_VOICE_BASE_URL}/{voice}.bin");
+    download_file_if_missing(&voice_url, &kokoro_voice_path(&mdir, &voice))
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = mdir.join(ONNXRUNTIME_DLL_FILE);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1526,13 +1780,25 @@ fn spawn_stream_task(
         .await;
 
         match res {
-            Ok(_) => {
+            Ok(full_text) => {
                 if let Ok(mut p) = panel_state.lock() {
                     p.streaming = false;
                     p.cancel_tx = None;
                     p.touch();
                 }
                 let _ = app.emit_to("panel", "panel:done", assistant_id);
+                let auto_speak = app
+                    .state::<AppState>()
+                    .config
+                    .lock()
+                    .map(|c| c.auto_speak_responses && !c.muted)
+                    .unwrap_or(false);
+                if auto_speak && !full_text.trim().is_empty() {
+                    let app_tts = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = speak_text_internal(&app_tts, full_text).await;
+                    });
+                }
             }
             Err(err) => {
                 finish_with_error(
@@ -1619,6 +1885,27 @@ fn spawn_idle_panel_reaper(app: tauri::AppHandle) {
                 if should_close {
                     let _ = notes_win.close();
                 }
+            }
+
+            let model_limit = state
+                .config
+                .lock()
+                .map(|c| c.model_idle_unload_secs)
+                .unwrap_or(120)
+                .max(30);
+            if let Ok(ts) = state.whisper_last_used.lock()
+                && ts.elapsed() >= Duration::from_secs(model_limit)
+                && let Ok(mut eng) = state.whisper_engine.lock()
+                && eng.is_some()
+            {
+                *eng = None;
+            }
+            if let Ok(ts) = state.kokoro_last_used.lock()
+                && ts.elapsed() >= Duration::from_secs(model_limit)
+                && let Ok(mut eng) = state.kokoro_engine.lock()
+                && eng.is_some()
+            {
+                *eng = None;
             }
         }
     });
@@ -1742,6 +2029,11 @@ fn main() {
             notes_pending_text: Mutex::new(None),
             settings_last_activity: Mutex::new(Instant::now()),
             notes_last_activity: Mutex::new(Instant::now()),
+            whisper_engine: Arc::new(Mutex::new(None)),
+            whisper_last_used: Arc::new(Mutex::new(Instant::now())),
+            kokoro_engine: Arc::new(Mutex::new(None)),
+            kokoro_last_used: Arc::new(Mutex::new(Instant::now())),
+            tts_cancel: Arc::new(AtomicBool::new(false)),
         })
         .register_uri_scheme_protocol("capture", |ctx, _req| {
             let state = ctx.app_handle().state::<AppState>();
@@ -1849,8 +2141,13 @@ fn main() {
             settings_ready,
             save_settings,
             close_settings,
-            notes_ready,
+            notes_bootstrap,
+            list_notes,
+            save_note,
             close_notes,
+            speak_text,
+            stop_speaking,
+            download_local_models,
             panel_ready,
             set_dock_config,
             toggle_panel,

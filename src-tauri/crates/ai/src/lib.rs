@@ -1,5 +1,7 @@
 //! Local ML inference (Whisper STT, Kokoro TTS) and cloud LLM providers (Gemini, Groq).
 
+pub mod local_models;
+
 use base64::Engine as _;
 use bytes::Bytes;
 use futures_util::stream::BoxStream;
