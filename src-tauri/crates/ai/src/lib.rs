@@ -356,17 +356,23 @@ mod tests {
             _body: Value,
         ) -> Pin<Box<dyn Future<Output = Result<ByteStream, AiError>> + Send + '_>> {
             let out = match &self.result {
-                Ok(items) => Ok(Box::pin(stream::iter(items.iter().map(|r| match r {
-                    Ok(b) => Ok(b.clone()),
-                    Err(e) => Err(match e {
-                        AiError::Offline => AiError::Offline,
-                        AiError::Timeout => AiError::Timeout,
-                        AiError::RateLimited => AiError::RateLimited,
-                        AiError::Cancelled => AiError::Cancelled,
-                        AiError::InvalidKey(s) => AiError::InvalidKey(s.clone()),
-                        AiError::Provider(s) => AiError::Provider(s.clone()),
-                    }),
-                }))) as ByteStream),
+                Ok(items) => {
+                    let owned: Vec<Result<Bytes, AiError>> = items
+                        .iter()
+                        .map(|r| match r {
+                            Ok(b) => Ok(b.clone()),
+                            Err(e) => Err(match e {
+                                AiError::Offline => AiError::Offline,
+                                AiError::Timeout => AiError::Timeout,
+                                AiError::RateLimited => AiError::RateLimited,
+                                AiError::Cancelled => AiError::Cancelled,
+                                AiError::InvalidKey(s) => AiError::InvalidKey(s.clone()),
+                                AiError::Provider(s) => AiError::Provider(s.clone()),
+                            }),
+                        })
+                        .collect();
+                    Ok(Box::pin(stream::iter(owned)) as ByteStream)
+                }
                 Err(AiError::RateLimited) => Err(AiError::RateLimited),
                 Err(AiError::InvalidKey(s)) => Err(AiError::InvalidKey(s.clone())),
                 Err(AiError::Offline) => Err(AiError::Offline),
