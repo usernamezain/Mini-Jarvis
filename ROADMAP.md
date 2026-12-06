@@ -224,6 +224,13 @@ Statuses: `STARTED`, `IN PROGRESS`, `BLOCKED`, `DONE`, `SUPERSEDED`, `NOTE`.
 
 <!-- APPEND LEDGER ENTRIES BELOW THIS LINE -->
 2026-12-06 | M0 | IN PROGRESS | REFERENCE_ANALYSIS.md and DECISIONS.md delivered and reviewed; revision items M0-A2 to M0-A8 outstanding | agent revises docs, builds skeleton and CI, runs G2P spike
+2026-12-06 | M0-A1 | DONE | docs/REFERENCE_ANALYSIS.md | M0-A2
+2026-12-06 | M0-A2 | DONE | docs/DECISIONS.md#m0-revision-1-design--dependency-clarifications | M0-A3
+2026-12-06 | M0-A4 | DONE | docs/DECISIONS.md#1h-existing-kokoro-rust-crates--rejection-evidence | M0-A5
+2026-12-06 | M0-A5 | DONE | src-tauri/Cargo.lock (tauri 2.13.0, whisper-rs 0.16.0, cpal 0.18.2, ort 2.0.0-rc.15) | M0-A6
+2026-12-06 | M0-A6 | DONE | cargo build --release (4,681,728 B) and cargo clippy --workspace -- -D warnings green | M0-A7
+2026-12-06 | M0-A7 | DONE | .github/workflows/ci.yml, release.yml, docs/MANUAL_CHECKS.md, AGENTS.md, .agents/ | M0-A8
+2026-12-06 | M0-A8 | DONE | https://github.com/usernamezain/Mini-Jarvis/actions/runs/47603684359 (success in 6m5s) | M0-A3
 
 ## 11. Addenda: new items (append only)
 
