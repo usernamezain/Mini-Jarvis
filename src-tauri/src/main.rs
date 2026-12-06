@@ -1272,12 +1272,14 @@ fn trigger_region_capture(app: &tauri::AppHandle) {
         .transparent(false)
         .always_on_top(true)
         .skip_taskbar(true)
+        .focused(true)
         .resizable(false)
         .build()
     {
         let _ = win.set_size(PhysicalSize::new(w, h));
         let _ = win.set_position(PhysicalPosition::new(ox, oy));
         let _ = win.set_focus();
+        let _ = app.global_shortcut().register("Escape");
     }
 }
 
@@ -1300,6 +1302,7 @@ fn get_overlay_bounds(state: tauri::State<'_, AppState>) -> OverlayBounds {
 
 #[tauri::command]
 async fn cancel_region_capture(app: tauri::AppHandle) -> Result<(), String> {
+    let _ = app.global_shortcut().unregister("Escape");
     tauri::async_runtime::spawn(async move {
         if let Some(ov) = app.get_webview_window("overlay") {
             let _ = ov.close();
@@ -2081,6 +2084,18 @@ fn main() {
                         trigger_region_capture(app);
                     } else if matches_chord(shortcut, &cfg.toggle_hotkey) {
                         open_or_toggle_menu(app);
+                    } else if matches_chord(shortcut, "Escape") {
+                        let _ = app.global_shortcut().unregister("Escape");
+                        if let Some(ov) = app.get_webview_window("overlay") {
+                            let _ = ov.close();
+                        }
+                        let state = app.state::<AppState>();
+                        if let Ok(mut g) = state.captured_screen.lock() {
+                            *g = None;
+                        }
+                        if let Ok(mut g) = state.captured_bmp.lock() {
+                            *g = None;
+                        }
                     }
                 })
                 .build(),
@@ -2100,6 +2115,8 @@ fn main() {
                 && let Ok(mut t) = state.notes_last_activity.lock()
             {
                 *t = Instant::now();
+            } else if label == "overlay" && matches!(event, WindowEvent::Destroyed) {
+                let _ = window.app_handle().global_shortcut().unregister("Escape");
             }
             if label == "mascot" && matches!(event, WindowEvent::Focused(false)) {
                 let app = window.app_handle();

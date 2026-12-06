@@ -111,8 +111,16 @@ askForm?.addEventListener("submit", (e) => {
   submitAction("ask", askIn?.value.trim() || null);
 });
 
-window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    void invoke("cancel_region_capture");
-  }
-});
+window.focus();
+
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      void invoke("cancel_region_capture");
+    }
+  },
+  { capture: true }
+);
