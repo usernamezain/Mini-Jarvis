@@ -180,6 +180,29 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ln) transparent;
+}
+
+.msgs::-webkit-scrollbar,
+.st::-webkit-scrollbar {
+  width: 6px;
+}
+
+.msgs::-webkit-scrollbar-track,
+.st::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.msgs::-webkit-scrollbar-thumb,
+.st::-webkit-scrollbar-thumb {
+  background: var(--ln);
+  border-radius: 6px;
+}
+
+.msgs::-webkit-scrollbar-thumb:hover,
+.st::-webkit-scrollbar-thumb:hover {
+  background: var(--ac);
 }
 
 .empty {

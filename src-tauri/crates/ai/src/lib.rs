@@ -151,6 +151,11 @@ impl SseTransport for ReqwestTransport {
             }
             if !status.is_success() {
                 let text = resp.text().await.unwrap_or_default();
+                if status.as_u16() == 400
+                    && (text.contains("API_KEY_INVALID") || text.contains("API key not valid"))
+                {
+                    return Err(AiError::InvalidKey("API key not valid".into()));
+                }
                 return Err(AiError::Provider(format!("HTTP {}: {}", status.as_u16(), text)));
             }
             let stream = resp
@@ -264,7 +269,7 @@ fn build_request(
                 })
                 .collect();
             (
-                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse".to_string(),
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse".to_string(),
                 vec![("x-goog-api-key".to_string(), api_key.to_string())],
                 json!({ "contents": contents }),
             )

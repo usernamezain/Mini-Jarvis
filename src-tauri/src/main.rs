@@ -277,8 +277,11 @@ fn set_dock_config(
 
 #[tauri::command]
 fn toggle_panel(app: tauri::AppHandle) -> Result<(), String> {
-    toggle_mascot_and_panel(&app);
-    Ok(())
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        toggle_mascot_and_panel(&handle);
+    })
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
