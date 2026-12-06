@@ -37,6 +37,9 @@ description = "Lightweight Windows 10/11 overlay assistant built on Tauri 2"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 mini-jarvis-core = { path = "crates/core" }
 mini-jarvis-audio = { path = "crates/audio" }
