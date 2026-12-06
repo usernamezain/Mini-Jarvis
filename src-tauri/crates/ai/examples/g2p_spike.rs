@@ -49,8 +49,7 @@ fn normalize_for_tts(input: &str) -> String {
         .replace("https://", "H T T P S ")
         .replace("http://", "H T T P ")
         .replace("%APPDATA%", "app data")
-        .replace('\\', " ")
-        .replace('/', " ")
+        .replace(['\\', '/'], " ")
         .replace('@', " at ")
         .replace("II", "two")
         .replace("IV", "four");
@@ -71,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let model_path = models_dir.join("kokoro-v1.0.int8.onnx");
     let voice_path = models_dir.join("af_heart.bin");
 
-    ort::init_from(&dll_path)?.commit();
+    let env = ort::init_from(&dll_path)?.build()?;
 
     let vocab_raw: HashMap<String, i64> =
         serde_json::from_str(include_str!("../data/kokoro_vocab.json"))?;
@@ -82,11 +81,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let voice_bytes = std::fs::read(&voice_path)?;
     let voice_pack: Vec<f32> = voice_bytes
-        .chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(f32::from_le_bytes)
         .collect();
 
-    let mut session = Session::builder()?
+    let mut session = Session::builder(&env)?
         .with_optimization_level(GraphOptimizationLevel::Level3)?
         .with_intra_threads(4)?
         .commit_from_file(&model_path)?;

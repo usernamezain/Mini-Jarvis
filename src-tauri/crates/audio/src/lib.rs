@@ -11,5 +11,9 @@ pub enum AudioError {
 
 /// Placeholder status for M0 workspace verification.
 pub fn pipeline_ready() -> bool {
+    #[cfg(feature = "audio-io")]
+    {
+        let _ = cpal::available_hosts();
+    }
     true
 }
