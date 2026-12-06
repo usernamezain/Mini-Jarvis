@@ -252,6 +252,13 @@ Statuses: `STARTED`, `IN PROGRESS`, `BLOCKED`, `DONE`, `SUPERSEDED`, `NOTE`.
 2026-12-06 | M2-A7 | DONE | src-tauri/crates/ai/src/lib.rs (SseTransport trait + MockTransport; 3 tests passing on CI run 47631111578) | M2-01..M2-02 manual checks
 2026-12-06 | M2 | DONE | User tested Gemini + Groq chat and mascot click; fixes 3009c51 green on CI run 47639601849 | Start M3
 2026-12-06 | M3 | STARTED | User said "add next features to it" | Implement M3-A1..M3-A7 (virtual screen capture, Frame 4 overlay, Rust crop, vision ask/translate/calculate/copy)
+2026-12-06 | M3-A1 | DONE | src-tauri/src/main.rs + os_control (capture_virtual_screen before overlay spawn; CommandOrControl+Shift+S) | User verifies M3-01 locally
+2026-12-06 | M3-A2 | DONE | src-tauri/crates/os_control/src/lib.rs + src/overlay.ts (SM_*VIRTUALSCREEN + physical pixel scaling) | User verifies M3-01 locally
+2026-12-06 | M3-A3 | DONE | src/overlay.html + overlay.css + overlay.ts (Frame 4 marching ants, handles, size tag, staggered toolbar, Esc cancel) | User verifies M3-01 locally
+2026-12-06 | M3-A4 | DONE | src-tauri/src/main.rs (capture:// URI scheme for frozen BMP, Rust crop_and_downscale_jpeg, zero base64 IPC) | User verifies M3-01 locally
+2026-12-06 | M3-A5 | DONE | src-tauri/crates/ai/src/lib.rs + src/panel.ts (stream_vision Ask/Translate/Calculate/CopyText + Frame 5 result card + 1 mock test) | User verifies vision actions
+2026-12-06 | M3-A6 | DONE | src-tauri/src/main.rs (explicit action upload only, max 1280px JPEG quality 82) | Verified by code & tests
+2026-12-06 | M3-A7 | DONE | docs/DECISIONS.md#1j (Win32 BitBlt primary on Win10/11; WGC/DXGI fallback documented) | M3-01..M3-02 manual checks
 
 ## 11. Addenda: new items (append only)
 
