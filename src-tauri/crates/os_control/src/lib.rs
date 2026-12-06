@@ -511,7 +511,7 @@ pub fn build_unicode_inputs(text: &str) -> Vec<INPUT> {
             }
             other => {
                 let mut buf = [0u16; 2];
-                for &unit in other.encode_utf16(&mut buf) {
+                for unit in other.encode_utf16(&mut buf).iter().copied() {
                     inputs.push(unicode_input(unit, false));
                     inputs.push(unicode_input(unit, true));
                 }
