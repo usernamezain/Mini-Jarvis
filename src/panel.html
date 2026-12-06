@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mini Jarvis</title>
+    <link rel="stylesheet" href="./panel.css" />
+  </head>
+  <body>
+    <main class="panel">
+      <header class="panel-header">
+        <span class="title">Mini Jarvis</span>
+        <span id="status" class="status">Ready</span>
+      </header>
+      <div id="messages" class="messages"></div>
+      <form id="prompt-form" class="prompt-form">
+        <input id="prompt-input" type="text" placeholder="Ask or command..." autocomplete="off" />
+      </form>
+    </main>
+    <script type="module" src="./panel.ts"></script>
+  </body>
+</html>

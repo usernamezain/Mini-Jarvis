@@ -1,0 +1,238 @@
+# Mini Jarvis Roadmap
+
+Windows 10/11 x64 desktop overlay assistant. Tauri 2 + Rust backend, vanilla TypeScript frontend.
+
+## How this file works (append-only)
+
+- Sections 1 to 9 are the plan. Never edit or delete existing lines in them.
+- All progress, corrections, and new work are written by appending to sections 10 to 12 at the bottom of the file.
+- To change or reverse something in the plan, append a "supersedes" entry that names the item ID (for example `M3-A4`). The latest entry for an ID wins.
+- A milestone is "DONE" only when the Status Ledger holds an entry with evidence (command output, CI run link, or a manual-check result from the user).
+
+---
+
+## 1. Product and fixed decisions
+
+| Item | Decision |
+|---|---|
+| Platform | Windows 10/11 x64 only |
+| App framework | Tauri 2 (fixed, not up for re-evaluation) |
+| Frontend | Vanilla TypeScript + Vite, no UI framework, no CSS framework |
+| Windows | `mascot` (always alive), `panel` (lazy, destroyed on idle), `overlay` (per capture) |
+| LLMs | Gemini and Groq, bring-your-own-key, keys in Windows Credential Manager |
+| Speech in | Local Whisper (whisper.cpp via whisper-rs) |
+| Speech out | Local Kokoro-82M via ONNX Runtime |
+| CI and packaging | GitHub Actions on `windows-latest` |
+| Telemetry | None. Network only to Gemini, Groq, and model downloads |
+
+## 2. Budgets
+
+| Budget | Target |
+|---|---|
+| Idle memory, whole process tree (app + all `msedgewebview2.exe`), mascot only, models unloaded | under 150 MB, measured per process |
+| Idle CPU | about 0% |
+| App binary, excluding models and WebView2 runtime | under 15 MB. M0 must state whether `onnxruntime.dll` counts |
+| CI, default-feature build with warm cache | under 10 minutes |
+| UI thread | never blocks. All I/O, inference, and network run on worker threads or async tasks |
+
+## 3. UI source of truth
+
+`mini-jarvis-ui-board.html` is the design reference. Radius 12px default, 10px small controls, 14px frames and dialogs. No pill shapes. Accent `#8fa6ff`. Spring easing `cubic-bezier(.34,1.56,.64,1)`, fade easing `cubic-bezier(.22,1,.36,1)`. Each frame's motion spec is copied from the board's copy icon.
+
+| Board frame | Window | Milestone |
+|---|---|---|
+| 1 Mascot dock | `mascot` | M1 |
+| 2 Panel chat | `panel` | M2 |
+| 3 Voice | `panel` | M6, M7 |
+| 4 Region capture | `overlay` | M3 |
+| 5 Result card | `panel` | M3 |
+| 6 App control confirm | `panel` | M5 |
+| 7 Settings and model downloads | `panel` | M2, M6, M7 |
+| 8 Tray menu and typing toast | tray, toast (window decision in M0) | M1, M4 |
+
+## 4. Gate rules and definition of done
+
+1. One milestone at a time. The agent stops after each milestone report and waits for the user to say "next".
+2. Every milestone passes `cargo build --release`, `cargo clippy -- -D warnings`, `cargo test --workspace`, and the frontend build on CI.
+3. Evidence is real output. The agent never claims something works without running it.
+4. Behaviors CI cannot verify are listed in `docs/MANUAL_CHECKS.md`. Each milestone report lists the items the user must check locally.
+5. Blocked or ambiguous requirements are reported with two options. No silent substitutions.
+6. New dependencies are recorded with name, version, and reason.
+7. Secrets never appear in config, logs, git, workflow files, or `.agents/` memory files.
+
+## 5. Milestones
+
+### M0 Foundations (revision open)
+
+Goal: decisions made, workspace builds, CI runs, riskiest unknown tested.
+
+- M0-A1 `docs/REFERENCE_ANALYSIS.md` delivered (done on first pass).
+- M0-A2 `docs/DECISIONS.md` updated with new entries: mascot window placement fully inside the monitor work area with CSS-clipped art, window sized for slide travel and bubble; reference repo licenses recorded before any code is copied; typing toast window decision; push-to-talk chord (not bare Space); panel chat state held in Rust; `whisper-rs` and `ort` behind cargo features; Kokoro model file, variant, and size named; `onnxruntime.dll` size and budget accounting.
+- M0-A3 G2P spike: 20 test sentences including names, numbers, abbreviations, run through the pure-Rust G2P into Kokoro, with token output and an audio verdict per sentence. On failure, switch to an out-of-process espeak-ng worker and record why. Generated `.wav` files uploaded as CI artifacts for the user to listen to.
+- M0-A4 Evidence for rejecting existing Kokoro crates, one concrete sentence per crate.
+- M0-A5 Resolved versions from `Cargo.lock` for tauri, whisper-rs, cpal, ort.
+- M0-A6 Workspace skeleton: `core`, `audio`, `ai`, `os_control`, `src-tauri`, frontend.
+- M0-A7 `.github/workflows/ci.yml` and `release.yml`, `docs/MANUAL_CHECKS.md`, `.agents/` memory files.
+- M0-A8 CI green with real run output pasted.
+
+### M1 Mascot window
+
+Goal: the half-docked edge mascot, nothing else.
+
+- M1-A1 Transparent, borderless, always-on-top, skip-taskbar window, no shadow, no white flash on creation.
+- M1-A2 Fully inside the monitor work area at the configured edge. Art clipped by the window bounds. No sliver on a neighboring monitor.
+- M1-A3 Hover peek, click slide-out and slide-in by CSS transform. Zero `SetWindowPos` calls during animation. Esc and click-away dock it again.
+- M1-A4 Idle bob and blink per board frame 1. Idle CPU about 0%.
+- M1-A5 Tray icon (open, capture, mute, settings, quit), global hotkey, single-instance lock.
+- M1-A6 Configurable edge (left, right) and vertical position, persisted in `config.json`.
+- M1-A7 Idle process-tree memory number reported per process.
+- Manual checks: second monitor on each side, 100/150/200% DPI, mixed DPI, taskbar at each edge, fullscreen app in front, Win10 and Win11.
+
+### M2 Panel and AI chat
+
+Goal: text chat with streaming Gemini and Groq.
+
+- M2-A1 Panel created lazily next to the mascot, respecting work area, taskbar, DPI. Destroyed after idle timeout.
+- M2-A2 Chat history and provider choice live in Rust. A newly created panel rehydrates from Rust state.
+- M2-A3 Streaming (SSE) for Gemini and Groq through `reqwest`. The frontend makes no network calls.
+- M2-A4 Key setup screen. Keys stored through the `keyring` crate. Never logged, never returned to the frontend after saving.
+- M2-A5 Error states: invalid key, rate limit, offline, timeout, cancelled stream. Each has a clear message and a retry action.
+- M2-A6 Measurement: destroy vs hide, memory with panel open, memory after destroy.
+- M2-A7 HTTP layer is mockable. Tests never call live APIs.
+
+### M3 Region capture
+
+Goal: hotkey, drag a region, ask the vision model.
+
+- M3-A1 Global hotkey captures the full virtual screen first, then shows it frozen as the overlay background. The dim overlay never appears in the capture.
+- M3-A2 Overlay window spans all monitors. Selection coordinates match captured pixels on scaled and mixed-DPI displays.
+- M3-A3 Marching-ants selection, handles, size tag, action toolbar per board frame 4. Esc cancels and destroys the overlay.
+- M3-A4 Crop in Rust. The image is not sent through IPC as a large base64 string (use a temp file, custom protocol, or direct Rust-side upload).
+- M3-A5 Actions: ask, translate, calculate, copy text. Result card per board frame 5.
+- M3-A6 The image leaves the machine only after an explicit user action. Downscale before upload. Nothing is captured in the background.
+- M3-A7 Graphics capture works on both Win10 and Win11, with a fallback path recorded in DECISIONS.md.
+
+### M4 Type into the focused input, clipboard
+
+Goal: assistant output is typed into the app the user was using.
+
+- M4-A1 `SendInput` with `KEYEVENTF_UNICODE`. Emoji and other characters outside the basic plane are sent as UTF-16 surrogate pairs.
+- M4-A2 Target safety: refuse when the focused element is a password field (UI Automation `IsPassword`), when the foreground window is the app itself, or when the target is elevated. Elevated targets produce a clear error, never a crash.
+- M4-A3 Cancel hotkey stops typing within one batch.
+- M4-A4 Clipboard copy action. If the clipboard is used as a typing fallback, the previous clipboard is restored.
+- M4-A5 Typing toast per board frame 8.
+
+### M5 App control
+
+Goal: open and close Windows apps by command.
+
+- M5-A1 `app.open` resolves Start Menu shortcuts, registered App Paths, UWP app IDs, and explicit paths. Already-running apps are brought to the front instead of launching a second copy.
+- M5-A2 `app.close` only for apps on an allow-list. Confirmation dialog per board frame 6. Graceful `WM_CLOSE` first.
+- M5-A3 Force-kill is a separate, second confirmation and is never automatic.
+- M5-A4 The allow-list is user-editable in settings and stored in `config.json`.
+- M5-A5 Ambiguous names ("code", "word") produce a choice, not a guess.
+
+### M6 Whisper speech to text
+
+Goal: push-to-talk voice input, fully local.
+
+- M6-A1 `whisper-rs` and `cpal` behind a cargo feature, enabled in this milestone.
+- M6-A2 Push-to-talk on the chord chosen in M0. Energy-based VAD trims silence.
+- M6-A3 Model download manager: progress UI per board frame 7, checksum verification, resume after interruption, stored in `%APPDATA%/MiniJarvis/models`.
+- M6-A4 Lazy load on first use, unload after idle timeout. Memory measured loaded and unloaded.
+- M6-A5 Accuracy and latency measured on a fixed set of recorded phrases. Targets are set from this measurement and appended to the ledger.
+- M6-A6 No microphone access unless the chord is held. A visible indicator while recording.
+
+### M7 Kokoro text to speech
+
+Goal: spoken replies, fully local.
+
+- M7-A1 `ort` behind a cargo feature, enabled in this milestone. Phonemizer path follows the M0 spike result.
+- M7-A2 Model download manager reused from M6.
+- M7-A3 Streaming playback through `cpal`. New user input interrupts speech immediately.
+- M7-A4 Voice selection in settings. Voice state UI per board frame 3.
+- M7-A5 Lazy load and idle unload. Memory measured.
+
+### M8 Tool calling
+
+Goal: a typed or spoken command becomes validated tool calls.
+
+- M8-A1 JSON tool schema: `app.open`, `app.close`, `vision.ask`, `vision.translate`, `vision.calculate`, `vision.copy_text`, `input.type`, `clipboard.copy`.
+- M8-A2 Strict validation of every tool call before execution. Unknown tools and bad arguments are rejected with a spoken or shown error.
+- M8-A3 Text read from the screen is untrusted data. It can never trigger a tool call by itself. Destructive tools (`app.close`, `input.type`) always require user confirmation when the request came from screen content.
+- M8-A4 The result of each tool is spoken or shown, and failures are reported plainly.
+- M8-A5 Tests cover the parser and validator with malformed and hostile model output.
+
+### M9 Hardening and release
+
+Goal: shippable build.
+
+- M9-A1 Memory and startup profiling with numbers appended to the ledger. Any budget miss has a recorded fix or an accepted exception.
+- M9-A2 Installer built by CI (NSIS and MSI), WebView2 bootstrap verified on a clean machine.
+- M9-A3 Code signing decision recorded. Unsigned builds documented with the SmartScreen warning.
+- M9-A4 Autostart, crash handling, and logging without secrets or screen contents.
+- M9-A5 Uninstall behavior for stored credentials and models decided and documented.
+- M9-A6 README: install, key setup, hotkeys, privacy statement, known limits.
+- M9-A7 Tagged release produces a draft GitHub Release with installers.
+
+## 6. Cross-cutting rules
+
+- Security: least-privilege Tauri capabilities per window, no wildcard scopes, no direct frontend network calls.
+- Privacy: nothing captured, recorded, or uploaded without an explicit user action. No telemetry.
+- Errors: every failure path shows a plain-language message and a next step.
+- Keyboard: every control reachable by keyboard with a visible focus state.
+- Logging: local only, no keys, no screenshots, no transcripts.
+- Frontend dependencies: justify each in `docs/DECISIONS.md`.
+
+## 7. Risk register
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Pure-Rust G2P mispronounces names and numbers | M7 quality | Spike in M0, fallback to out-of-process espeak-ng |
+| WebView2 process-tree memory above 150 MB | Budget miss | Measure in M1, consider a native layered window for the mascot |
+| Transparent window artifacts (white flash, shadows) | Visual quality | Verify in M1 before building on top |
+| Mixed-DPI selection mismatch | Wrong region captured | Frozen-screenshot approach, manual checks in M3 |
+| Elevated windows block `SendInput` | Typing fails silently | Detect and report in M4 |
+| Antivirus flags an unsigned app that injects input | Install failures | Signing decision in M9, document false positives |
+| Large model downloads fail or corrupt | Broken voice | Resume, checksum, clear retry UI |
+| whisper.cpp compile time in CI | Slow builds | Feature gating, rust-cache |
+| Prompt injection through captured screen text | Unwanted actions | M8-A3 rules |
+| Provider API changes or quota limits | Chat failures | Clear errors, provider switch |
+
+## 8. Open decisions (resolve in M0 unless noted)
+
+| ID | Question |
+|---|---|
+| D1 | Typing toast: its own window or inside `panel`? |
+| D2 | Push-to-talk chord (not bare Space) |
+| D3 | Kokoro ONNX file and variant, and whether the DLL counts toward the binary budget |
+| D4 | Licenses of `nus-companion` and `nus`, before any code is copied |
+| D5 | Frontend micro-framework: stay vanilla, or revisit if panel complexity demands it (decide in M2) |
+| D6 | Windows capture API and fallback (decide in M3) |
+| D7 | Code signing (decide in M9) |
+
+## 9. Backlog after M9
+
+Non-English voices through an out-of-process espeak-ng worker, wake word, encrypted persistent chat history, auto-update, local LLM option, themes, tool extensibility, localization.
+
+---
+
+## 10. Status Ledger (append only)
+
+Format: `YYYY-MM-DD | milestone or item ID | status | evidence | next`
+Statuses: `STARTED`, `IN PROGRESS`, `BLOCKED`, `DONE`, `SUPERSEDED`, `NOTE`.
+
+<!-- APPEND LEDGER ENTRIES BELOW THIS LINE -->
+2026-12-06 | M0 | IN PROGRESS | REFERENCE_ANALYSIS.md and DECISIONS.md delivered and reviewed; revision items M0-A2 to M0-A8 outstanding | agent revises docs, builds skeleton and CI, runs G2P spike
+
+## 11. Addenda: new items (append only)
+
+Format: `YYYY-MM-DD | new ID | milestone | description | reason`
+
+<!-- APPEND ADDENDA BELOW THIS LINE -->
+
+## 12. Corrections (append only)
+
+Format: `YYYY-MM-DD | item ID | what was wrong | corrected statement`
+
+<!-- APPEND CORRECTIONS BELOW THIS LINE -->

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability",
+  "identifier": "mascot-capability",
+  "description": "Minimal permissions for the mascot window",
+  "windows": ["mascot"],
+  "permissions": [
+    "core:event:default"
+  ]
+}

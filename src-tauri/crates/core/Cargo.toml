@@ -1,0 +1,10 @@
+[package]
+name = "mini-jarvis-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core configuration, secrets, model lifecycle, and shared types for Mini Jarvis"
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true

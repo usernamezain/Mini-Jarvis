@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check-default:
+    name: Build, Clippy & Test (default features)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - name: Cache ML models
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/AppData/Roaming/MiniJarvis/models
+          key: models-${{ runner.os }}-v1
+
+      - name: Install frontend dependencies & build
+        run: |
+          npm ci
+          npm run build
+
+      - name: Clippy
+        working-directory: src-tauri
+        run: cargo clippy --workspace -- -D warnings
+
+      - name: Test workspace
+        working-directory: src-tauri
+        shell: pwsh
+        run: |
+          cargo test --workspace 2>&1 | Tee-Object -FilePath test-results.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build release
+        working-directory: src-tauri
+        run: cargo build --release
+
+      - name: Upload test logs & spike WAVs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ci-artifacts-default
+          path: |
+            src-tauri/test-results.log
+            **/*.wav
+          if-no-files-found: ignore
+
+  check-all-features:
+    name: Build & Test (all features)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: src-tauri
+          key: all-features
+
+      - name: Cache ML models
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/AppData/Roaming/MiniJarvis/models
+          key: models-${{ runner.os }}-v1
+
+      - name: Install frontend dependencies & build
+        run: |
+          npm ci
+          npm run build
+
+      - name: Clippy (all features)
+        working-directory: src-tauri
+        run: cargo clippy --workspace --all-features -- -D warnings
+
+      - name: Test workspace (all features)
+        working-directory: src-tauri
+        shell: pwsh
+        run: |
+          cargo test --workspace --all-features 2>&1 | Tee-Object -FilePath test-results-all-features.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build release (all features)
+        working-directory: src-tauri
+        run: cargo build --release --all-features
+
+      - name: Upload test logs & spike WAVs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ci-artifacts-all-features
+          path: |
+            src-tauri/test-results-all-features.log
+            **/*.wav
+          if-no-files-found: ignore

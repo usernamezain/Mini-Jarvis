@@ -1,0 +1,11 @@
+[package]
+name = "mini-jarvis-os-control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Windows 10/11 Win32/UIA wrappers for monitors, capture, SendInput, and app control"
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+windows.workspace = true

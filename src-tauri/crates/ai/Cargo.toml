@@ -1,0 +1,17 @@
+[package]
+name = "mini-jarvis-ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LLM clients (Gemini/Groq), Whisper STT, and Kokoro TTS for Mini Jarvis"
+
+[features]
+default = []
+stt = ["dep:whisper-rs"]
+tts = ["dep:ort"]
+
+[dependencies]
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic"], optional = true }
+serde.workspace = true
+thiserror.workspace = true
+whisper-rs = { version = "0.16", optional = true }
