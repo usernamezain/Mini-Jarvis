@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability",
+  "identifier": "toast-capability",
+  "description": "Minimal permissions for the non-activating typing toast window",
+  "windows": ["toast"],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-close"
+  ]
+}

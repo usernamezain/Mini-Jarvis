@@ -53,6 +53,7 @@ const resAction = document.getElementById("res-action") as HTMLSpanElement | nul
 const resOut = document.getElementById("res-out") as HTMLDivElement | null;
 const resBack = document.getElementById("res-back") as HTMLButtonElement | null;
 const resCopy = document.getElementById("res-copy") as HTMLButtonElement | null;
+const resType = document.getElementById("res-type") as HTMLButtonElement | null;
 const settingsView = document.getElementById("settings-view") as HTMLElement | null;
 const msgsEl = document.getElementById("msgs") as HTMLDivElement | null;
 const form = document.getElementById("prompt-form") as HTMLFormElement | null;
@@ -375,7 +376,7 @@ resBack?.addEventListener("click", () => {
 
 resCopy?.addEventListener("click", () => {
   if (!resultCard?.text) return;
-  void navigator.clipboard?.writeText(resultCard.text).then(() => {
+  void invoke("copy_text", { text: resultCard.text }).then(() => {
     const span = resCopy.querySelector("span");
     resCopy.classList.add("ok");
     if (span) span.textContent = "Copied";
@@ -383,6 +384,13 @@ resCopy?.addEventListener("click", () => {
       resCopy.classList.remove("ok");
       if (span) span.textContent = "Copy";
     }, 1400);
+  });
+});
+
+resType?.addEventListener("click", () => {
+  if (!resultCard?.text) return;
+  void invoke("type_text", { text: resultCard.text }).catch((err) => {
+    if (resOut) resOut.textContent = `${resultCard?.text}\n\n[Type error: ${String(err)}]`;
   });
 });
 

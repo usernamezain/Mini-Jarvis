@@ -5,16 +5,31 @@ use image::{ImageFormat, RgbaImage};
 use mini_jarvis_core::DockEdge;
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
+use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW,
     MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
     DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, SRCCOPY,
 };
+use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+    KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN, VK_TAB,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
+    GetForegroundWindow, GetSystemMetrics, GetWindowTextW, GetWindowThreadProcessId,
+    SetForegroundWindow, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
@@ -25,6 +40,14 @@ pub enum OsControlError {
     Win32(String),
     #[error("target window is elevated; typing into admin windows is blocked")]
     ElevatedTarget,
+    #[error("focused element is a password field; typing is blocked")]
+    PasswordField,
+    #[error("cannot type into Mini Jarvis itself; focus another app first")]
+    SelfTarget,
+    #[error("no external target window is focused")]
+    NoTarget,
+    #[error("typing cancelled")]
+    Cancelled,
 }
 
 /// Primary screen dimensions in physical pixels.
@@ -331,6 +354,244 @@ pub fn crop_and_downscale_jpeg(
     Ok(out)
 }
 
+/// Computes physical window bounds for the non-activating typing `toast` window inside `work`.
+pub fn toast_window_bounds(
+    work: &MonitorWorkArea,
+    logical_width: i32,
+    logical_height: i32,
+) -> PhysicalRect {
+    let scale = work.dpi.max(96) as f64 / 96.0;
+    let width = ((logical_width as f64) * scale)
+        .round()
+        .clamp(1.0, work.width() as f64) as i32;
+    let height = ((logical_height as f64) * scale)
+        .round()
+        .clamp(1.0, work.height() as f64) as i32;
+    let margin = (20.0 * scale).round() as i32;
+    let x = (work.left + (work.width() - width) / 2)
+        .clamp(work.left, (work.right - width).max(work.left));
+    let y = (work.bottom - height - margin).max(work.top);
+    PhysicalRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+/// Returns the current foreground HWND (as `isize`) if it belongs to another process.
+pub fn current_external_foreground_hwnd() -> Option<(isize, String)> {
+    // SAFETY: `GetForegroundWindow`, `GetWindowThreadProcessId`, and `GetWindowTextW` operate on valid HWND/stack buffers.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return None;
+        }
+        let mut buf = [0u16; 256];
+        let len = GetWindowTextW(hwnd, &mut buf);
+        let title = String::from_utf16_lossy(&buf[..len.max(0) as usize]);
+        Some((hwnd.0 as isize, title))
+    }
+}
+
+/// Checks whether `pid` is running elevated (admin). Access-denied is treated as elevated.
+pub fn is_process_elevated(pid: u32) -> bool {
+    // SAFETY: Win32 process/token handles are checked and closed before returning.
+    unsafe {
+        let Ok(proc_handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return true;
+        };
+        let mut token = HANDLE::default();
+        let opened = OpenProcessToken(proc_handle, TOKEN_QUERY, &mut token).is_ok();
+        let _ = CloseHandle(proc_handle);
+        if !opened {
+            return true;
+        }
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut ret_len = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some((&raw mut elevation).cast()),
+            core::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut ret_len,
+        )
+        .is_ok();
+        let _ = CloseHandle(token);
+        if !ok {
+            return true;
+        }
+        elevation.TokenIsElevated != 0
+    }
+}
+
+/// Checks via Windows UI Automation whether the currently focused element is a password field.
+pub fn is_focused_element_password() -> bool {
+    // SAFETY: Initializes COM apartment on current worker thread, queries `IUIAutomation::GetFocusedElement`, and cleans up.
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let need_uninit = hr.is_ok();
+        let is_pw = (|| -> windows::core::Result<bool> {
+            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+            let elem = uia.GetFocusedElement()?;
+            let pw = elem.CurrentIsPassword()?;
+            Ok(pw.as_bool())
+        })()
+        .unwrap_or(false);
+        if need_uninit {
+            CoUninitialize();
+        }
+        is_pw
+    }
+}
+
+fn vk_input(vk: VIRTUAL_KEY, up: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: 0,
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    Default::default()
+                },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+fn unicode_input(unit: u16, up: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(0),
+                wScan: unit,
+                dwFlags: if up {
+                    KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+                } else {
+                    KEYEVENTF_UNICODE
+                },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// Converts `text` into Win32 `INPUT` structs (`KEYEVENTF_UNICODE`, with UTF-16 surrogate pairs for non-BMP chars).
+pub fn build_unicode_inputs(text: &str) -> Vec<INPUT> {
+    let mut inputs = Vec::with_capacity(text.len() * 2);
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                inputs.push(vk_input(VK_RETURN, false));
+                inputs.push(vk_input(VK_RETURN, true));
+            }
+            '\n' => {
+                inputs.push(vk_input(VK_RETURN, false));
+                inputs.push(vk_input(VK_RETURN, true));
+            }
+            '\t' => {
+                inputs.push(vk_input(VK_TAB, false));
+                inputs.push(vk_input(VK_TAB, true));
+            }
+            other => {
+                let mut buf = [0u16; 2];
+                for &unit in other.encode_utf16(&mut buf) {
+                    inputs.push(unicode_input(unit, false));
+                    inputs.push(unicode_input(unit, true));
+                }
+            }
+        }
+    }
+    inputs
+}
+
+/// Types `text` into `target_hwnd` (or current foreground if `None`) using `SendInput`, checking safety guards.
+pub fn type_into_window<F>(
+    target_hwnd: Option<isize>,
+    text: &str,
+    cancel: &AtomicBool,
+    mut on_progress: F,
+) -> Result<(), OsControlError>
+where
+    F: FnMut(usize, usize),
+{
+    // SAFETY: All Win32 HWND, process elevation, UIA, and `SendInput` calls are validated before injection.
+    unsafe {
+        let hwnd = match target_hwnd {
+            Some(raw) if raw != 0 => {
+                let h = HWND(raw as *mut core::ffi::c_void);
+                let _ = SetForegroundWindow(h);
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                h
+            }
+            _ => GetForegroundWindow(),
+        };
+
+        if hwnd.0.is_null() {
+            return Err(OsControlError::NoTarget);
+        }
+
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return Err(OsControlError::NoTarget);
+        }
+        if pid == std::process::id() {
+            return Err(OsControlError::SelfTarget);
+        }
+        if is_process_elevated(pid) {
+            return Err(OsControlError::ElevatedTarget);
+        }
+        if is_focused_element_password() {
+            return Err(OsControlError::PasswordField);
+        }
+
+        let inputs = build_unicode_inputs(text);
+        let total_chars = text.chars().count().max(1);
+        let total_inputs = inputs.len();
+        if total_inputs == 0 {
+            return Ok(());
+        }
+
+        let mut sent = 0usize;
+        for chunk in inputs.chunks(8) {
+            if cancel.load(Ordering::Relaxed)
+                || (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0
+            {
+                return Err(OsControlError::Cancelled);
+            }
+            let n = SendInput(chunk, core::mem::size_of::<INPUT>() as i32);
+            if n == 0 {
+                return Err(OsControlError::Win32(
+                    "SendInput blocked or returned 0".into(),
+                ));
+            }
+            sent += chunk.len();
+            let done_chars = ((sent * total_chars) / total_inputs).min(total_chars);
+            on_progress(done_chars, total_chars);
+            std::thread::sleep(std::time::Duration::from_millis(18));
+        }
+
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,5 +660,18 @@ mod tests {
 
         let jpg = crop_and_downscale_jpeg(&screen, 100, 100, 1800, 900, 1280).expect("jpeg encodes");
         assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
+    }
+
+    #[test]
+    fn unicode_inputs_encode_bmp_and_surrogate_pairs() {
+        let inputs = build_unicode_inputs("A\n🚀");
+        // 'A' -> 2 INPUTs, '\n' -> 2 INPUTs, '🚀' (U+1F680) -> 2 UTF-16 code units -> 4 INPUTs
+        assert_eq!(inputs.len(), 8);
+        unsafe {
+            assert_eq!(inputs[0].Anonymous.ki.wScan, 'A' as u16);
+            assert_eq!(inputs[2].Anonymous.ki.wVk, VK_RETURN);
+            assert_eq!(inputs[4].Anonymous.ki.wScan, 0xD83D);
+            assert_eq!(inputs[6].Anonymous.ki.wScan, 0xDE80);
+        }
     }
 }

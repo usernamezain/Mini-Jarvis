@@ -259,6 +259,8 @@ Statuses: `STARTED`, `IN PROGRESS`, `BLOCKED`, `DONE`, `SUPERSEDED`, `NOTE`.
 2026-12-06 | M3-A5 | DONE | src-tauri/crates/ai/src/lib.rs + src/panel.ts (stream_vision Ask/Translate/Calculate/CopyText + Frame 5 result card + 1 mock test) | User verifies vision actions
 2026-12-06 | M3-A6 | DONE | src-tauri/src/main.rs (explicit action upload only, max 1280px JPEG quality 82) | Verified by code & tests
 2026-12-06 | M3-A7 | DONE | docs/DECISIONS.md#1j (Win32 BitBlt primary on Win10/11; WGC/DXGI fallback documented) | M3-01..M3-02 manual checks
+2026-12-06 | M3 | DONE | User confirmed next phase; CI run 47641344942 green (10 tests passed, exe 5.72 MB) | Start M4
+2026-12-06 | M4 | STARTED | User said "ok continue next phase as well" | Implement M4-A1..M4-A5 (SendInput Unicode, UIA IsPassword + TokenElevation guard, Esc cancel, Frame 8 toast)
 
 ## 11. Addenda: new items (append only)
 

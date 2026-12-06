@@ -1,0 +1,125 @@
+:root {
+  --s2: #1c1c23;
+  --ln: #2b2b34;
+  --tx: #ececf2;
+  --mu: #8d8d9b;
+  --ac: #8fa6ff;
+  --rs: 10px;
+  --rl: 14px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  color: var(--tx);
+  font: 13px/1.45 "Segoe UI", Inter, system-ui, sans-serif;
+  user-select: none;
+}
+
+.toast {
+  width: 100%;
+  height: 100%;
+  padding: 14px;
+  border-radius: var(--rl);
+  background: var(--s2);
+  border: 1px solid var(--ln);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.th {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--mu);
+}
+
+.th b {
+  color: var(--tx);
+  flex: 1;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.i {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: var(--ac);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+  animation: tap 1s infinite;
+}
+
+@keyframes tap {
+  40% {
+    transform: translateY(3px);
+  }
+}
+
+.kc {
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--ln);
+  border-bottom-width: 3px;
+  background: #101015;
+  font-size: 11px;
+  color: var(--tx);
+}
+
+.tt {
+  min-height: 36px;
+  max-height: 44px;
+  overflow: hidden;
+  padding: 8px 10px;
+  border-radius: var(--rs);
+  background: #101015;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tt::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  background: var(--ac);
+  margin-left: 2px;
+  vertical-align: -2px;
+  animation: cb 0.7s steps(2) infinite;
+}
+
+@keyframes cb {
+  50% {
+    opacity: 0;
+  }
+}
+
+.pb {
+  height: 6px;
+  border-radius: 4px;
+  background: #101015;
+  overflow: hidden;
+}
+
+.pb i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 4px;
+  background: var(--ac);
+  transition: width 60ms linear;
+}

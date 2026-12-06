@@ -9,10 +9,12 @@ use mini_jarvis_core::{
     AppConfig, DockEdge,
 };
 use mini_jarvis_os_control::{
-    capture_virtual_screen, crop_and_downscale_jpeg, encode_bmp_bytes, mascot_window_bounds,
-    panel_window_bounds, primary_work_area, CapturedScreen,
+    capture_virtual_screen, crop_and_downscale_jpeg, current_external_foreground_hwnd,
+    encode_bmp_bytes, mascot_window_bounds, panel_window_bounds, primary_work_area,
+    toast_window_bounds, type_into_window, CapturedScreen,
 };
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::http::Response;
@@ -23,6 +25,7 @@ use tauri::{
     WindowEvent,
 };
 use tauri_plugin_autostart::MacosLauncher;
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tokio::sync::watch;
 
@@ -133,6 +136,15 @@ struct AppState {
     transport: ReqwestTransport,
     captured_screen: Mutex<Option<CapturedScreen>>,
     captured_bmp: Mutex<Option<Vec<u8>>>,
+    last_external_target: Mutex<Option<(isize, String)>>,
+    typing_cancel: Arc<AtomicBool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ToastProgress {
+    target: String,
+    preview: String,
+    pct: u8,
 }
 
 fn position_mascot(app: &tauri::AppHandle, cfg: &AppConfig) {
@@ -176,6 +188,11 @@ fn position_panel(app: &tauri::AppHandle, cfg: &AppConfig) {
 
 fn open_or_focus_panel(app: &tauri::AppHandle, open_settings: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
+    if let Some(ext) = current_external_foreground_hwnd()
+        && let Ok(mut t) = state.last_external_target.lock()
+    {
+        *t = Some(ext);
+    }
     if let Ok(mut p) = state.panel.lock() {
         p.touch();
         p.open_settings_on_mount = open_settings;
@@ -416,6 +433,86 @@ fn clear_result_card(state: tauri::State<'_, AppState>) -> Result<(), String> {
         p.touch();
     }
     Ok(())
+}
+
+#[tauri::command]
+fn copy_text(app: tauri::AppHandle, text: String) -> Result<(), String> {
+    app.clipboard().write_text(text).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn type_text(app: tauri::AppHandle, text: String) -> Result<(), String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("nothing to type".into());
+    }
+
+    let state = app.state::<AppState>();
+    let target = state
+        .last_external_target
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    let (hwnd, title) = match target {
+        Some((h, t)) => (Some(h), if t.is_empty() { "focused app".to_string() } else { t }),
+        None => (None, "focused app".to_string()),
+    };
+
+    state.typing_cancel.store(false, Ordering::Relaxed);
+    let cancel_flag = state.typing_cancel.clone();
+
+    let work = primary_work_area();
+    let trect = toast_window_bounds(&work, 380, 128);
+    let scale = work.dpi.max(96) as f64 / 96.0;
+    if let Ok(toast_win) = WebviewWindowBuilder::new(&app, "toast", WebviewUrl::App("toast.html".into()))
+        .title("Mini Jarvis Typing")
+        .inner_size(380.0, 128.0)
+        .position(trect.x as f64 / scale, trect.y as f64 / scale)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .resizable(false)
+        .build()
+    {
+        let _ = toast_win.emit(
+            "toast:progress",
+            ToastProgress {
+                target: title.clone(),
+                preview: String::new(),
+                pct: 0,
+            },
+        );
+    }
+
+    let text_owned = trimmed.to_string();
+    let app_prog = app.clone();
+    let title_prog = title.clone();
+
+    let res = tokio::task::spawn_blocking(move || {
+        type_into_window(hwnd, &text_owned, &cancel_flag, |done, total| {
+            let pct = ((done * 100) / total.max(1)).min(100) as u8;
+            let preview: String = text_owned.chars().take(done).collect();
+            let _ = app_prog.emit_to(
+                "toast",
+                "toast:progress",
+                ToastProgress {
+                    target: title_prog.clone(),
+                    preview,
+                    pct,
+                },
+            );
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if let Some(toast_win) = app.get_webview_window("toast") {
+        let _ = toast_win.close();
+    }
+
+    res.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -960,6 +1057,8 @@ fn main() {
             transport: ReqwestTransport::new(),
             captured_screen: Mutex::new(None),
             captured_bmp: Mutex::new(None),
+            last_external_target: Mutex::new(None),
+            typing_cancel: Arc::new(AtomicBool::new(false)),
         })
         .register_uri_scheme_protocol("capture", |ctx, _req| {
             let state = ctx.app_handle().state::<AppState>();
@@ -1055,6 +1154,8 @@ fn main() {
             cancel_region_capture,
             clear_result_card,
             submit_region_action,
+            copy_text,
+            type_text,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mini Jarvis");

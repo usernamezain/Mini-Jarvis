@@ -21,6 +21,7 @@ export default defineConfig({
         mascot: resolve(__dirname, "src/mascot.html"),
         panel: resolve(__dirname, "src/panel.html"),
         overlay: resolve(__dirname, "src/overlay.html"),
+        toast: resolve(__dirname, "src/toast.html"),
       },
     },
   },
