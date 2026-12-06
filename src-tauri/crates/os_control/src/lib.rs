@@ -251,7 +251,12 @@ pub fn capture_virtual_screen() -> Result<CapturedScreen, OsControlError> {
         let mut rgba = vec![0u8; byte_len];
         if ok {
             let src = core::slice::from_raw_parts(bits as *const u8, byte_len);
-            for (dst_px, src_px) in rgba.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+            for (dst_px, src_px) in rgba
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(src.as_chunks::<4>().0.iter())
+            {
                 dst_px[0] = src_px[2]; // R
                 dst_px[1] = src_px[1]; // G
                 dst_px[2] = src_px[0]; // B
