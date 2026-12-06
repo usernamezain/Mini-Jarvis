@@ -135,3 +135,36 @@ The `src-tauri` workspace is split into focused crates to enforce separation of 
 - **Fallback / IPC**: `overlay` renders the frozen desktop via a custom `capture://localhost/screen.bmp` URI scheme backed by Rust memory (zero base64 IPC, zero disk writes). Cropping and downscaling (max 1280 px) happen in Rust via the `image` crate before any vision API call.
 - **Gemini & Groq Models (M2 Update)**: Gemini uses `gemini-3.5-flash-lite`; Groq uses `llama-3.1-8b-instant` (for text) and `meta-llama/llama-4-scout-17b-16e-instruct` (for vision, falling back cleanly if unavailable).
 
+---
+
+## R1 & R2 Interaction Rework Decisions
+
+### 1k. Mascot Action Menu & Compact Ask Model (`R1-A1`, `R1-A6`, `R1-A7`, `R1-A8`)
+- **Mascot Click**: Opens a tiny lazy `menu` window (`Dictate`, `Ask`, `Do`, plus `Settings` link) anchored beside the mascot (`12px` radius, spring pop-in), closing on action, `Esc`, or focus loss. No large panel opens on mascot click.
+- **Ask Window**: Compact ask bar + streaming answer card (board frames 2 and 5) with Rust-owned chat history.
+- **Settings Window**: Separate lazy `settings` window (board frame 7) for API keys, models, shortcuts, dock edge, and app allow-list, opened from tray or mascot menu.
+- **UI Defect Rules (`R1-A8`)**: Maximum one scroll region per window, styled dark scrollbar, no clipped bottom controls at 100%, 125%, 150%, or 200% DPI scaling.
+
+### 1l. Global Shortcut Defaults & Conflict Detection (`R1-A2`)
+- **Defaults** (all configurable in `config.json` and `Settings`, checked for collisions before registration):
+  - Toggle mascot menu: `CommandOrControl+Shift+Space`
+  - Dictate (direct): `CommandOrControl+Alt+D` (or hold `Ctrl+Alt` chord for push-to-talk)
+  - Ask (direct): `CommandOrControl+Shift+A`
+  - Do (direct): `CommandOrControl+Shift+K`
+  - Capture region (direct): `CommandOrControl+Shift+S`
+
+### 1m. No-Activation Target Capture & Dictation Routing (`R1-A3`, `R1-A5`)
+- **No-Activation**: `mascot`, `menu`, `listening`, and `toast` windows use `focusable: false` / `WS_EX_NOACTIVATE` so they never steal foreground focus.
+- **Target Capture**: At trigger time (before any window appears), Rust captures `(foreground_hwnd, UIA_focused_element)`. Before typing, Rust re-verifies the foreground HWND still matches; if it closed or changed, typing aborts with a clear message.
+- **Dictation Routing Rule**:
+  1. Password field (`CurrentIsPassword`) -> refuse with a clear message.
+  2. Editable field focused -> inject text via `SendInput` (`KEYEVENTF_UNICODE`).
+  3. No editable field focused -> open `Notes` window with the text inserted at the caret.
+  4. Detection uncertain -> type into the captured target and log a diagnostic warning (never log transcript text).
+
+### 1n. Notes Window (`R2-A1`..`R2-A6`)
+- **Editor**: Activatable `notes` window built on `contenteditable` with a small HTML sanitizer in vanilla TypeScript (no rich-text npm library).
+- **Persistence**: Autosaved on every change to `%APPDATA%/MiniJarvis/notes/` with a recent-notes list; notes never vanish on blur, capture, or restart.
+- **Pending Control**: `"mirror dimension"` in the toolbar reference is **PENDING** user clarification before implementation.
+- **Plan Order**: `R1, M4, M6, R2, M3, M5, M7, M8, M9`.
+

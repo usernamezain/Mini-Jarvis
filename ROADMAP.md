@@ -272,9 +272,26 @@ Statuses: `STARTED`, `IN PROGRESS`, `BLOCKED`, `DONE`, `SUPERSEDED`, `NOTE`.
 Format: `YYYY-MM-DD | new ID | milestone | description | reason`
 
 <!-- APPEND ADDENDA BELOW THIS LINE -->
+2026-12-06 | R1-A1 | R1 | Mascot click opens a small action menu (Dictate, Ask, Do) anchored to the mascot, radius 12px, spring pop-in per board style; closes on action, Esc, or click-away | User rejected the panel model
+2026-12-06 | R1-A2 | R1 | Global shortcuts for Dictate, Ask, Do, Capture run the action immediately with no menu. Chords configurable, conflicts detected, defaults recorded in DECISIONS.md | User wants direct shortcuts
+2026-12-06 | R1-A3 | R1 | No-activation rule: mascot, menu, and listening windows never take foreground focus (WS_EX_NOACTIVATE or Tauri focusable:false, verify it works). At trigger time, before any window shows, capture the foreground HWND and the UI Automation focused element. Re-check both before typing | Showing UI must not steal the target field
+2026-12-06 | R1-A4 | R1 | Listening window: small, waveform states per board frame 3 (listening, transcribing), Esc cancels, mascot animates while listening | User wants a listening animation
+2026-12-06 | R1-A5 | R1 | Dictation routing: editable field focused -> type into it; password field -> refuse with a message; no editable field -> open Notes with the text; detection uncertain -> type into the target and log it. Rule recorded in DECISIONS.md | User wants fallback notepad
+2026-12-06 | R1-A6 | R1 | "Ask" becomes a compact ask bar plus a streaming answer card (board frames 2 and 5). Chat history stays in Rust | Replaces the big panel
+2026-12-06 | R1-A7 | R1 | Settings window (board frame 7): API keys, models, shortcuts, dock edge, allow-list. Opened from tray or mascot menu | Keys leave the chat panel
+2026-12-06 | R1-A8 | R1 | Fix M2 UI defects: nested scroll areas, clipped bottom buttons, white native scrollbar, merged sections. Max one scroll region per window, styled scrollbar, no clipped control at 100%, 125%, 150%, 200% scaling | Visible in user screenshot
+2026-12-06 | R2-A1 | R2 | Notes window (activatable) with toolbar per the attached reference image: bold, italic, underline, inline code, bullet list, numbered list, quote, code block, read-aloud play button, font size minus and plus, font family select. Control "mirror dimension" is PENDING: ask me what it means before building it | Reference image
+2026-12-06 | R2-A2 | R2 | Autosave on every change to %APPDATA%/MiniJarvis/notes. A note never disappears when the window loses focus, a screenshot is taken, or the app restarts. Recent-notes list | User reported notes vanishing in the reference app
+2026-12-06 | R2-A3 | R2 | Dictated text inserts at the caret | Dictation flow
+2026-12-06 | R2-A4 | R2 | Actions: copy rich, copy plain, send to previous app (type into the captured target), clear with undo | Notes utility
+2026-12-06 | R2-A5 | R2 | Editor built on contenteditable with a small sanitizer. No rich-text library unless justified in DECISIONS.md | Frontend dependency rule
+2026-12-06 | R2-A6 | R2 | Play button reads the note aloud through M7 TTS; disabled with a tooltip until M7 is done | TTS dependency
 
 ## 12. Corrections (append only)
 
 Format: `YYYY-MM-DD | item ID | what was wrong | corrected statement`
 
 <!-- APPEND CORRECTIONS BELOW THIS LINE -->
+2026-12-06 | M2-A1 | Panel opened as a large chat window on mascot click | Superseded by R1-A1: mascot click opens a small action menu
+2026-12-06 | M2-A4 | API key setup lived inside the chat panel | Superseded by R1-A7: keys move to a separate Settings window
+2026-12-06 | ORDER | Plan order was M3, M4, M5, M6 | Superseded order: R1, M4, M6, R2, M3, M5, M7, M8, M9

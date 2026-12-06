@@ -8,3 +8,4 @@
 - **ML & Audio**: `whisper-rs` (`0.16.0`, `stt` feature), `ort` (`2.0.0-rc.15`, `tts` feature, `load-dynamic`), `cpal` (`0.18.2`, `audio-io` feature). Features off by default until M6/M7.
 - **Push-to-Talk**: `Ctrl+Alt` modifier chord (not bare `Space`).
 - **CI/CD**: GitHub Actions on `windows-latest` (`ci.yml` on push/PR + `workflow_dispatch` all-features; `release.yml` on `v*` tags, unsigned NSIS/MSI draft).
+- **2026-12-06 (R1/R2 Rework)**: Plan order superseded to `R1, M4, M6, R2, M3, M5, M7, M8, M9`. Mascot click opens lazy `menu` (`Dictate`, `Ask`, `Do`), `listening` window for dictation, compact `ask` window, separate `settings` window, and `notes` fallback editor (`%APPDATA%/MiniJarvis/notes/`).

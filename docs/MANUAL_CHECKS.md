@@ -28,8 +28,19 @@ GitHub Actions (`windows-latest`) verifies compilation, lints, unit tests, and i
 ## M5 — App Control
 - **M5-01 Allow-listed open & graceful close**: Open an allow-listed app (`Spotify` / `Notepad`) and close it with confirmation. Expected: confirmation dialog appears, `WM_CLOSE` closes gracefully without force-killing.
 
-## M6 — Whisper STT
-- **M6-01 Push-to-talk & WASAPI capture**: Hold `Ctrl+Alt`, speak a command, release. Expected: live equalizer reacts, Whisper transcribes accurately, and model unloads after idle timeout.
+## M6 — Whisper STT & Dictation Targets
+- **M6-01 Push-to-talk & WASAPI capture**: Hold `Ctrl+Alt` (or press Dictate shortcut), speak a command, release/stop. Expected: live equalizer reacts, Whisper transcribes accurately, and model unloads after idle timeout.
+- **M6-02 Chrome `<input>`**: Focus a single-line `<input>` in Chrome and dictate. Expected: text types into the input without stealing focus.
+- **M6-03 Chrome `<textarea>`**: Focus a multi-line `<textarea>` in Chrome and dictate. Expected: text types into the textarea with newlines preserved.
+- **M6-04 Edge**: Focus an input/textarea in Microsoft Edge and dictate. Expected: text types cleanly at caret.
+- **M6-05 VS Code**: Focus an editor tab in VS Code and dictate. Expected: text inserts at cursor; no shortcut conflict.
+- **M6-06 Notepad**: Focus Notepad and dictate. Expected: text types into document; `toast` shows target without stealing focus.
+- **M6-07 WhatsApp Desktop**: Focus a chat composer in WhatsApp Desktop and dictate. Expected: text types into message box without sending prematurely.
+- **M6-08 Microsoft Word**: Focus a Word document and dictate. Expected: text inserts at caret cleanly.
+- **M6-09 Password field**: Focus a `<input type="password">` or Windows password box and dictate. Expected: refused with a clear message; zero characters typed.
+- **M6-10 Game or app with global hotkeys**: Trigger Dictate while an app/game with its own hotkeys is focused. Expected: no crash, chord conflict reported if registration fails.
+- **M6-11 Elevated (admin) window**: Focus Admin PowerShell / Task Manager and dictate. Expected: refused with a clear elevated-target message; no crash.
+- **M6-12 No editable field (Notes fallback)**: Click desktop or non-editable area and dictate. Expected: `Notes` window opens with dictated text at the caret.
 
 ## M7 — Kokoro TTS
 - **M7-01 Streaming playback & interrupt**: Speak a response with Kokoro-82M, then trigger new input mid-sentence. Expected: clear 24 kHz audio playback and immediate interruption on new input.

@@ -14,3 +14,7 @@
 - `D-12` Kokoro `kokoro-v1.0.int8.onnx` (~109-114 MB) + dynamic `onnxruntime.dll` (~11-14 MB) in `%APPDATA%/MiniJarvis/models/` -> `docs/DECISIONS.md#1g-kokoro-onnx-variant-sizes--binary-budget`
 - `D-13` Option A: Keep WebView2 mascot (127.54 MB private commit, 308.01 MB shared WS) -> `docs/DECISIONS.md#1i-mascot-idle-memory-budget-m1-decision`
 - `D-14` Win32 virtual-screen BitBlt capture + `capture://` URI scheme + Rust `image` crop (D6) -> `docs/DECISIONS.md#1j-windows-screen-capture-api--fallback-m3--d6`
+- `D-15` Mascot click opens lazy action menu (`Dictate`, `Ask`, `Do`); separate compact `Ask` & `Settings` windows (`R1-A1..A8`) -> `docs/DECISIONS.md#1k-mascot-action-menu--compact-ask-model-r1-a1-r1-a6-r1-a7-r1-a8`
+- `D-16` Direct global shortcuts for Dictate/Ask/Do/Capture -> `docs/DECISIONS.md#1l-global-shortcut-defaults--conflict-detection-r1-a2`
+- `D-17` No-activation target capture + dictation routing (editable -> type, password -> refuse, none -> Notes) -> `docs/DECISIONS.md#1m-no-activation-target-capture--dictation-routing-r1-a3-r1-a5`
+- `D-18` Notes window (`contenteditable` + sanitizer, autosave `%APPDATA%/MiniJarvis/notes/`, mirror dimension pending) -> `docs/DECISIONS.md#1n-notes-window-r2-a1a6`
