@@ -243,6 +243,13 @@ Statuses: `STARTED`, `IN PROGRESS`, `BLOCKED`, `DONE`, `SUPERSEDED`, `NOTE`.
 2026-12-06 | M1-A7 | NOTE | Measured idle tree: 308.01 MB WS / 127.54 MB Private across 7 processes (mini-jarvis.exe 19.82 MB + 6 msedgewebview2.exe) | Budget miss on WS (>150 MB); user decides WebView2 vs native layered window
 2026-12-06 | M1 | DONE | User chose Option A (keep WebView2 mascot, 127.54 MB private commit); CI run 47629881916 green | Start M2
 2026-12-06 | M2 | STARTED | User said "next" | Implement M2-A1..M2-A7 (lazy panel, Rust chat state, Gemini/Groq SSE, keyring, mockable HTTP)
+2026-12-06 | M2-A1 | DONE | src-tauri/src/main.rs + os_control (lazy WebviewWindowBuilder, panel_window_bounds, 60s idle reaper) | User verifies M2-01 locally
+2026-12-06 | M2-A2 | DONE | src-tauri/src/main.rs + src/panel.ts (Rust PanelState + get_panel_state rehydration) | User verifies M2-01 locally
+2026-12-06 | M2-A3 | DONE | src-tauri/crates/ai/src/lib.rs (ReqwestTransport SSE for Gemini & Groq) | User verifies streaming chat
+2026-12-06 | M2-A4 | DONE | src-tauri/crates/core/src/lib.rs + src/panel.ts (keyring Windows Credential Manager, boolean status only) | User verifies M2-02 locally
+2026-12-06 | M2-A5 | DONE | src-tauri/crates/ai/src/lib.rs + src/panel.ts (InvalidKey, RateLimited, Offline, Timeout, Cancelled + Retry/Settings) | User verifies error states
+2026-12-06 | M2-A6 | NOTE | Binary size 5,846,528 B (5.58 MB); panel open vs idle-destroy memory awaits M2-01 desktop check | User runs M2-01 locally
+2026-12-06 | M2-A7 | DONE | src-tauri/crates/ai/src/lib.rs (SseTransport trait + MockTransport; 3 tests passing on CI run 47631111578) | M2-01..M2-02 manual checks
 
 ## 11. Addenda: new items (append only)
 
