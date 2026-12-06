@@ -155,9 +155,8 @@ impl WhisperSttEngine {
                     model_path.display()
                 )));
             }
-            let path_str = model_path.to_string_lossy();
             let ctx = whisper_rs::WhisperContext::new_with_params(
-                &path_str,
+                model_path,
                 whisper_rs::WhisperContextParameters::default(),
             )
             .map_err(|e| AiError::Provider(format!("whisper load failed: {e}")))?;
