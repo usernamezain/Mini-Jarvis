@@ -40,7 +40,6 @@ interface PanelSnapshot {
 
 const segButtons = document.querySelectorAll<HTMLButtonElement>("#seg button");
 const segi = document.getElementById("segi") as HTMLElement | null;
-const gearBtn = document.getElementById("gear-btn") as HTMLButtonElement | null;
 const clearChatBtn = document.getElementById("clear-chat") as HTMLButtonElement | null;
 const closeBtn = document.getElementById("close-btn") as HTMLButtonElement | null;
 const chatView = document.getElementById("chat-view") as HTMLElement | null;
@@ -118,7 +117,7 @@ function renderMessages(): void {
   if (messages.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = "Ask Gemini or Groq anything, or open Settings (gear) to configure API keys.";
+    empty.textContent = "Ask or tell Mini Jarvis what to do.";
     msgsEl.append(empty);
     return;
   }
@@ -130,13 +129,50 @@ function renderMessages(): void {
 
     if (m.role === "assistant" && streaming && isLast) {
       if (!m.text) {
-        bubble.innerHTML = '<span class="dt"><i></i><i></i><i></i></span>';
+        bubble.innerHTML =
+          '<div class="loading-box"><span class="dt"><i></i><i></i><i></i></span><span class="loading-lbl">Thinking...</span></div><div class="sk-bar"></div>';
       } else {
         bubble.classList.add("cr");
         bubble.textContent = m.text;
       }
     } else {
       bubble.textContent = m.text;
+    }
+
+    if (m.role === "assistant" && m.text && !(streaming && isLast) && !m.error) {
+      const actions = document.createElement("div");
+      actions.className = "ans-actions";
+
+      const typeBtn = document.createElement("button");
+      typeBtn.type = "button";
+      typeBtn.className = "ans-btn";
+      typeBtn.textContent = "Type";
+      typeBtn.onclick = () => {
+        void invoke("type_text", { text: m.text });
+      };
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "ans-btn";
+      copyBtn.textContent = "Copy";
+      copyBtn.onclick = () => {
+        void invoke("copy_text", { text: m.text }).then(() => {
+          copyBtn.textContent = "Copied";
+          setTimeout(() => {
+            copyBtn.textContent = "Copy";
+          }, 1200);
+        });
+      };
+
+      const speakBtn = document.createElement("button");
+      speakBtn.type = "button";
+      speakBtn.className = "ans-btn";
+      speakBtn.textContent = "Speak (M7)";
+      speakBtn.disabled = true;
+      speakBtn.title = "Kokoro-82M voice activates in M7";
+
+      actions.append(typeBtn, copyBtn, speakBtn);
+      bubble.append(actions);
     }
 
     if (m.error) {
@@ -204,10 +240,6 @@ segButtons.forEach((btn) => {
     setProviderUi(provider);
     void invoke("set_provider", { provider });
   });
-});
-
-gearBtn?.addEventListener("click", () => {
-  void invoke("open_settings");
 });
 
 clearChatBtn?.addEventListener("click", () => {

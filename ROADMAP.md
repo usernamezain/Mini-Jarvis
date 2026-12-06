@@ -297,3 +297,4 @@ Format: `YYYY-MM-DD | item ID | what was wrong | corrected statement`
 2026-12-06 | M2-A4 | API key setup lived inside the chat panel | Superseded by R1-A7: keys move to a separate Settings window
 2026-12-06 | ORDER | Plan order was M3, M4, M5, M6 | Superseded order: R1, M4, M6, R2, M3, M5, M7, M8, M9
 2026-12-06 | R2-A1 | Control "mirror dimension" was PENDING | User clarified: 180-degree / X+Y inverted writing (left-to-right & bottom-to-top rotation, scale(-1, -1)) on the Notes editor
+2026-12-06 | M4 | STARTED | User confirmed next phase; implementing real M4 typing speed/safety/toast + compact Ask/Do floating popup refinement | Keep Ask/Do as compact floating popups and Settings as dedicated window

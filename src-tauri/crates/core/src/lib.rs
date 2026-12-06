@@ -44,6 +44,10 @@ pub struct AppConfig {
     pub do_hotkey: String,
     pub capture_hotkey: String,
     pub app_allow_list: Vec<String>,
+    pub theme: String,
+    pub typing_delay_ms: u64,
+    pub auto_speak_responses: bool,
+    pub kokoro_voice: String,
     pub panel_idle_destroy_secs: u64,
     pub model_idle_unload_secs: u64,
 }
@@ -63,6 +67,10 @@ impl Default for AppConfig {
             do_hotkey: "CommandOrControl+Shift+K".to_string(),
             capture_hotkey: "CommandOrControl+Shift+S".to_string(),
             app_allow_list: Vec::new(),
+            theme: "dark".to_string(),
+            typing_delay_ms: 18,
+            auto_speak_responses: false,
+            kokoro_voice: "af_heart".to_string(),
             panel_idle_destroy_secs: 60,
             model_idle_unload_secs: 120,
         }
@@ -100,6 +108,15 @@ impl AppConfig {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect();
+        if self.theme != "dark" && self.theme != "midnight" && self.theme != "oled" {
+            self.theme = "dark".to_string();
+        }
+        self.typing_delay_ms = self.typing_delay_ms.min(100);
+        if self.kokoro_voice.trim().is_empty() {
+            self.kokoro_voice = "af_heart".to_string();
+        } else {
+            self.kokoro_voice = self.kokoro_voice.trim().to_string();
+        }
         self
     }
 }

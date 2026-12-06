@@ -7,3 +7,15 @@
 - **2026-12-06 (M3)**: Fixed M2 issues (Gemini `gemini-3.5-flash-lite`, Groq `llama-3.1-8b-instant`, async `toggle_panel` off UI thread, custom scrollbars); implemented M3 (`capture_virtual_screen`, `crop_and_downscale_jpeg`, `capture://` URI scheme, `stream_vision`, Frame 4 overlay, Frame 5 result card); CI run `47641344942` green (4m3s, 10 tests passed, exe 5.72 MB); published to `dev-latest`.
 - **2026-12-06 (M4)**: Implemented `SendInput` `KEYEVENTF_UNICODE` + UTF-16 surrogate pairs, `TokenElevation` + UIA `CurrentIsPassword` + self-PID guards, `Esc` batch cancel (`os_control`), non-activating Frame 8 `toast` window (`toast.html/css/ts`), `copy_text`/`type_text` (`main.rs`); CI run `47650960385` green (4m15s, 11 tests passed, exe 5.76 MB).
 - **2026-12-06 (R1 STEP 1)**: Appended `R1-A1..R1-A8`, `R2-A1..R2-A6`, and `M2-A1`/`M2-A4`/`ORDER` corrections to `ROADMAP.md` (`git diff` additions-only); updated `DECISIONS.md`, `MANUAL_CHECKS.md` (10 dictation targets), and `.agents/memory/*`.
+
+## 2026-12-06 — STEP 2 (R1 Interaction Rework)
+- Implemented `R1-A1..R1-A8`:
+  - `src/menu.html|css|ts` + `capabilities/menu.json`: lazy non-activating action menu (`Dictate`, `Ask`, `Do`, `Capture`, `Settings`) anchored to mascot, radius 12px, spring pop-in, closes on action/Esc/blur.
+  - `src/listening.html|css|ts` + `capabilities/listening.json`: lazy non-activating 28-bar waveform (`listening` / `transcribing`), Esc cancels, mascot animates.
+  - `src/settings.html|css|ts` + `capabilities/settings.json`: separate lazy Settings window (API keys, models, 5 configurable global shortcuts with conflict detection, dock edge, app allow-list), single scroll region, dark scrollbar.
+  - `src/notes.html|css|ts` + `capabilities/notes.json`: minimal Notes fallback window for `FocusKind::NonEditable` / no-target dictation.
+  - `src/panel.html|css|ts`: compact Ask bar + streaming result card, API keys removed, single scroll region, dark scrollbar.
+  - `src-tauri/crates/core/src/lib.rs`: added `dictate_hotkey`, `ask_hotkey`, `do_hotkey`, `gemini_model`, `groq_model`, `app_allow_list`, `shortcut_conflicts()`.
+  - `src-tauri/crates/os_control/src/lib.rs`: added `FocusKind`, `CapturedTarget`, `capture_target_before_ui()`, `is_target_still_valid()`, `apply_no_activate()`, `centered_window_bounds()`.
+  - `src-tauri/src/main.rs`: wired `WS_EX_NOACTIVATE` on `mascot`/`menu`/`listening`/`toast`, target capture before UI, dynamic shortcuts, idle reaper for `panel`/`settings`/`notes`, stubbed dictation flow (`STUB_DICTATION_TEXT`).
+- Verified: `npm run build` (864ms) + Windows CI run `47654446174` (`cargo clippy -- -D warnings` clean, 13 unit tests passed, `tauri build --no-bundle` succeeded). Uploaded `mini-jarvis.exe` to `dev-latest` release.

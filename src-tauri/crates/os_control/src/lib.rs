@@ -682,20 +682,38 @@ pub fn build_unicode_inputs(text: &str) -> Vec<INPUT> {
     inputs
 }
 
-/// Types `text` into `target_hwnd` (or current foreground if `None`) using `SendInput`, checking safety guards.
+/// Types `text` into `target_hwnd` (or current foreground if `None`) using `SendInput` with default 18ms batch delay.
 pub fn type_into_window<F>(
     target_hwnd: Option<isize>,
     text: &str,
+    cancel: &AtomicBool,
+    on_progress: F,
+) -> Result<(), OsControlError>
+where
+    F: FnMut(usize, usize),
+{
+    type_into_window_with_delay(target_hwnd, text, 18, cancel, on_progress)
+}
+
+/// Types `text` into `target_hwnd` using `SendInput`, respecting `delay_ms` per batch and safety guards.
+pub fn type_into_window_with_delay<F>(
+    target_hwnd: Option<isize>,
+    text: &str,
+    delay_ms: u64,
     cancel: &AtomicBool,
     mut on_progress: F,
 ) -> Result<(), OsControlError>
 where
     F: FnMut(usize, usize),
 {
+    let clamped_delay = delay_ms.min(100);
     // SAFETY: All Win32 HWND, process elevation, UIA, and `SendInput` calls are validated before injection.
     unsafe {
         let hwnd = match target_hwnd {
             Some(raw) if raw != 0 => {
+                if !is_target_still_valid(raw) {
+                    return Err(OsControlError::NoTarget);
+                }
                 let h = HWND(raw as *mut core::ffi::c_void);
                 let _ = SetForegroundWindow(h);
                 std::thread::sleep(std::time::Duration::from_millis(60));
@@ -746,7 +764,9 @@ where
             sent += chunk.len();
             let done_chars = ((sent * total_chars) / total_inputs).min(total_chars);
             on_progress(done_chars, total_chars);
-            std::thread::sleep(std::time::Duration::from_millis(18));
+            if clamped_delay > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(clamped_delay));
+            }
         }
 
         Ok(())

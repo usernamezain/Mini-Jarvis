@@ -11,7 +11,7 @@ use mini_jarvis_core::{
 use mini_jarvis_os_control::{
     apply_no_activate, capture_target_before_ui, capture_virtual_screen, centered_window_bounds,
     crop_and_downscale_jpeg, encode_bmp_bytes, is_target_still_valid, mascot_window_bounds,
-    panel_window_bounds, primary_work_area, toast_window_bounds, type_into_window,
+    panel_window_bounds, primary_work_area, toast_window_bounds, type_into_window_with_delay,
     CapturedScreen, CapturedTarget, FocusKind,
 };
 use serde::{Deserialize, Serialize};
@@ -36,8 +36,8 @@ const MENU_LOGICAL_W: i32 = 224;
 const MENU_LOGICAL_H: i32 = 198;
 const LISTENING_LOGICAL_W: i32 = 264;
 const LISTENING_LOGICAL_H: i32 = 118;
-const PANEL_LOGICAL_W: i32 = 380;
-const PANEL_LOGICAL_H: i32 = 520;
+const PANEL_LOGICAL_W: i32 = 360;
+const PANEL_LOGICAL_H: i32 = 300;
 const SETTINGS_LOGICAL_W: i32 = 430;
 const SETTINGS_LOGICAL_H: i32 = 560;
 const NOTES_LOGICAL_W: i32 = 460;
@@ -186,6 +186,10 @@ struct SettingsSnapshot {
     toggle_hotkey: String,
     dock_edge: DockEdge,
     app_allow_list: Vec<String>,
+    theme: String,
+    typing_delay_ms: u64,
+    auto_speak_responses: bool,
+    kokoro_voice: String,
     conflicts: Vec<String>,
 }
 
@@ -201,6 +205,10 @@ struct SaveSettingsPayload {
     toggle_hotkey: String,
     dock_edge: DockEdge,
     app_allow_list: Vec<String>,
+    theme: String,
+    typing_delay_ms: u64,
+    auto_speak_responses: bool,
+    kokoro_voice: String,
 }
 
 fn apply_no_activate_window(win: &WebviewWindow) {
@@ -638,8 +646,15 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                     let cancel_flag = state.typing_cancel.clone();
                     cancel_flag.store(false, Ordering::Relaxed);
                     let hwnd = t.hwnd;
+                    let delay_ms = cfg.typing_delay_ms;
                     let res = tokio::task::spawn_blocking(move || {
-                        type_into_window(Some(hwnd), STUB_DICTATION_TEXT, &cancel_flag, |_, _| {})
+                        type_into_window_with_delay(
+                            Some(hwnd),
+                            STUB_DICTATION_TEXT,
+                            delay_ms,
+                            &cancel_flag,
+                            |_, _| {},
+                        )
                     })
                     .await;
                     match res {
@@ -792,6 +807,10 @@ fn build_settings_snapshot(cfg: &AppConfig) -> SettingsSnapshot {
         toggle_hotkey: cfg.toggle_hotkey.clone(),
         dock_edge: cfg.dock_edge,
         app_allow_list: cfg.app_allow_list.clone(),
+        theme: cfg.theme.clone(),
+        typing_delay_ms: cfg.typing_delay_ms,
+        auto_speak_responses: cfg.auto_speak_responses,
+        kokoro_voice: cfg.kokoro_voice.clone(),
         conflicts: shortcut_conflicts(cfg),
     }
 }
@@ -853,6 +872,10 @@ fn save_settings(
         guard.toggle_hotkey = payload.toggle_hotkey;
         guard.dock_edge = payload.dock_edge;
         guard.app_allow_list = payload.app_allow_list;
+        guard.theme = payload.theme;
+        guard.typing_delay_ms = payload.typing_delay_ms;
+        guard.auto_speak_responses = payload.auto_speak_responses;
+        guard.kokoro_voice = payload.kokoro_voice;
         *guard = guard.clone().sanitized();
         guard.clone()
     };
@@ -1101,9 +1124,14 @@ async fn type_text(app: tauri::AppHandle, text: String) -> Result<(), String> {
     let text_owned = trimmed.to_string();
     let app_prog = app.clone();
     let title_prog = title.clone();
+    let delay_ms = state
+        .config
+        .lock()
+        .map(|g| g.typing_delay_ms)
+        .unwrap_or(18);
 
     let res = tokio::task::spawn_blocking(move || {
-        type_into_window(hwnd, &text_owned, &cancel_flag, |done, total| {
+        type_into_window_with_delay(hwnd, &text_owned, delay_ms, &cancel_flag, |done, total| {
             let pct = ((done * 100) / total.max(1)).min(100) as u8;
             let preview: String = text_owned.chars().take(done).collect();
             let _ = app_prog.emit_to(

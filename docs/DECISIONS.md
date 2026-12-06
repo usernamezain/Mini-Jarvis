@@ -168,3 +168,7 @@ The `src-tauri` workspace is split into focused crates to enforce separation of 
 - **Pending Control**: `"mirror dimension"` in the toolbar reference was clarified by the user: a toggle that inverts/rotates the Notes editor writing (`transform: scale(-1, -1)` — opposite horizontal & vertical position and 180-degree rotation).
 - **Plan Order**: `R1, M4, M6, R2, M3, M5, M7, M8, M9`.
 
+
+### 1o. Compact Ask/Do Floating Popup & Configurable Typing/Theme (`2026-12-06`)
+- **Decision**: `Ask`, `Do`, and `Dictate` never open the large main/settings window; `Ask` and `Do` open a compact floating popup (`360x260` logical) with a nice loading shimmer and streaming answer card, matching the lightweight feel of the `listening` popup.
+- **Settings Separation**: Theme (`dark`, `midnight`, `oled`), typing speed (`typing_delay_ms`, default `18ms`, range `0..=100ms`), Kokoro-82M auto-speak toggle (`auto_speak_responses`, wired to audio in M7), API keys, models, shortcuts, dock edge, and app allow-list live exclusively in the separate `Settings` window.

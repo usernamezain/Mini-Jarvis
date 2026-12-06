@@ -78,6 +78,39 @@
         </section>
 
         <section class="group">
+          <h2>Appearance, Typing &amp; Voice</h2>
+          <label class="field">
+            <span>Theme</span>
+            <select id="theme-select">
+              <option value="dark">Obsidian Dark (Default)</option>
+              <option value="midnight">Midnight Blue</option>
+              <option value="oled">OLED Black</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Typing Speed (M4 SendInput delay)</span>
+            <select id="typing-speed">
+              <option value="5">Fast (5 ms/batch)</option>
+              <option value="18">Natural (18 ms/batch)</option>
+              <option value="40">Careful (40 ms/batch)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Kokoro-82M Voice (activates in M7)</span>
+            <select id="kokoro-voice">
+              <option value="af_heart">af_heart (Warm)</option>
+              <option value="af_bella">af_bella (Clear)</option>
+              <option value="am_adam">am_adam (Deep)</option>
+              <option value="bf_emma">bf_emma (British)</option>
+            </select>
+          </label>
+          <label class="row-actions" style="cursor:pointer;">
+            <input id="auto-speak" type="checkbox" style="width:auto;" />
+            <span style="font-size:12px;">Auto-speak Ask/Do answers with Kokoro-82M (M7)</span>
+          </label>
+        </section>
+
+        <section class="group">
           <h2>Mascot &amp; Target Allow-List</h2>
           <label class="field">
             <span>Dock Edge</span>

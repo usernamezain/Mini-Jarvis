@@ -13,6 +13,10 @@ interface SettingsState {
   toggle_hotkey: string;
   dock_edge: "left" | "right";
   app_allow_list: string[];
+  theme: "dark" | "midnight" | "oled";
+  typing_delay_ms: number;
+  auto_speak_responses: boolean;
+  kokoro_voice: string;
   conflicts: string[];
 }
 
@@ -30,6 +34,10 @@ const scCapture = document.getElementById("sc-capture") as HTMLInputElement;
 const scToggle = document.getElementById("sc-toggle") as HTMLInputElement;
 const dockEdgeSel = document.getElementById("dock-edge") as HTMLSelectElement;
 const allowListIn = document.getElementById("allow-list") as HTMLInputElement;
+const themeSel = document.getElementById("theme-select") as HTMLSelectElement;
+const typingSpeedSel = document.getElementById("typing-speed") as HTMLSelectElement;
+const kokoroVoiceSel = document.getElementById("kokoro-voice") as HTMLSelectElement;
+const autoSpeakChk = document.getElementById("auto-speak") as HTMLInputElement;
 const conflictBanner = document.getElementById("conflict-banner") as HTMLDivElement;
 const keysStatus = document.getElementById("keys-status") as HTMLSpanElement;
 const saveStatus = document.getElementById("save-status") as HTMLSpanElement;
@@ -49,6 +57,10 @@ function applyState(s: SettingsState): void {
   scToggle.value = s.toggle_hotkey;
   dockEdgeSel.value = s.dock_edge;
   allowListIn.value = s.app_allow_list.join(", ");
+  themeSel.value = s.theme;
+  typingSpeedSel.value = String(s.typing_delay_ms);
+  kokoroVoiceSel.value = s.kokoro_voice;
+  autoSpeakChk.checked = s.auto_speak_responses;
   if (s.conflicts.length > 0) {
     conflictBanner.textContent = `Shortcut conflict: ${s.conflicts.join("; ")}`;
     conflictBanner.classList.remove("hidden");
@@ -104,6 +116,10 @@ document.getElementById("save-settings-btn")?.addEventListener("click", async ()
         toggle_hotkey: scToggle.value.trim(),
         dock_edge: dockEdgeSel.value,
         app_allow_list: allowList,
+        theme: themeSel.value,
+        typing_delay_ms: Number(typingSpeedSel.value || 18),
+        auto_speak_responses: autoSpeakChk.checked,
+        kokoro_voice: kokoroVoiceSel.value,
       },
     });
     applyState(updated);
