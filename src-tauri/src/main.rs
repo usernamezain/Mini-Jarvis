@@ -1,16 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use mini_jarvis_ai::{
-    stream_chat, AiErrorKind, ChatRole, ChatTurn, LlmProvider, ReqwestTransport,
+    stream_chat, stream_vision, AiErrorKind, ChatRole, ChatTurn, LlmProvider, ReqwestTransport,
+    VisionAction,
 };
 use mini_jarvis_core::{
     config_path, get_api_key, has_api_key, load_config_from, save_config_to, set_api_key,
     AppConfig, DockEdge,
 };
-use mini_jarvis_os_control::{mascot_window_bounds, panel_window_bounds, primary_work_area};
+use mini_jarvis_os_control::{
+    capture_virtual_screen, crop_and_downscale_jpeg, encode_bmp_bytes, mascot_window_bounds,
+    panel_window_bounds, primary_work_area, CapturedScreen,
+};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tauri::http::Response;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
@@ -36,6 +41,15 @@ struct ChatMessage {
 }
 
 #[derive(Debug, Clone, Serialize)]
+struct ResultCardSnapshot {
+    action: String,
+    text: String,
+    streaming: bool,
+    error: Option<AiErrorKind>,
+    error_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 struct PanelSnapshot {
     provider: LlmProvider,
     messages: Vec<ChatMessage>,
@@ -44,6 +58,24 @@ struct PanelSnapshot {
     groq_configured: bool,
     dock_edge: DockEdge,
     muted: bool,
+    result: Option<ResultCardSnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct OverlayBounds {
+    width: u32,
+    height: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ResultStartPayload {
+    action: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ResultErrorPayload {
+    kind: AiErrorKind,
+    message: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -73,6 +105,7 @@ struct PanelState {
     cancel_tx: Option<watch::Sender<bool>>,
     last_activity: Instant,
     open_settings_on_mount: bool,
+    result: Option<ResultCardSnapshot>,
 }
 
 impl PanelState {
@@ -85,6 +118,7 @@ impl PanelState {
             cancel_tx: None,
             last_activity: Instant::now(),
             open_settings_on_mount: false,
+            result: None,
         }
     }
 
@@ -97,6 +131,8 @@ struct AppState {
     config: Mutex<AppConfig>,
     panel: Arc<Mutex<PanelState>>,
     transport: ReqwestTransport,
+    captured_screen: Mutex<Option<CapturedScreen>>,
+    captured_bmp: Mutex<Option<Vec<u8>>>,
 }
 
 fn position_mascot(app: &tauri::AppHandle, cfg: &AppConfig) {
@@ -301,7 +337,230 @@ fn get_panel_state(state: tauri::State<'_, AppState>) -> Result<PanelSnapshot, S
         groq_configured: has_api_key("groq"),
         dock_edge: cfg.dock_edge,
         muted: cfg.muted,
+        result: p.result.clone(),
     })
+}
+
+fn trigger_region_capture(app: &tauri::AppHandle) {
+    if let Some(ov) = app.get_webview_window("overlay") {
+        let _ = ov.close();
+    }
+    let Ok(screen) = capture_virtual_screen() else {
+        return;
+    };
+    let Ok(bmp) = encode_bmp_bytes(&screen) else {
+        return;
+    };
+    let (ox, oy, w, h) = (screen.origin_x, screen.origin_y, screen.width, screen.height);
+    let state = app.state::<AppState>();
+    if let Ok(mut guard) = state.captured_screen.lock() {
+        *guard = Some(screen);
+    }
+    if let Ok(mut guard) = state.captured_bmp.lock() {
+        *guard = Some(bmp);
+    }
+
+    if let Ok(win) = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay.html".into()))
+        .title("Mini Jarvis Region")
+        .decorations(false)
+        .transparent(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .build()
+    {
+        let _ = win.set_size(PhysicalSize::new(w, h));
+        let _ = win.set_position(PhysicalPosition::new(ox, oy));
+        let _ = win.set_focus();
+    }
+}
+
+#[tauri::command]
+fn get_overlay_bounds(state: tauri::State<'_, AppState>) -> OverlayBounds {
+    if let Ok(guard) = state.captured_screen.lock()
+        && let Some(screen) = guard.as_ref()
+    {
+        return OverlayBounds {
+            width: screen.width,
+            height: screen.height,
+        };
+    }
+    let s = mini_jarvis_os_control::primary_screen_size();
+    OverlayBounds {
+        width: s.width.max(1) as u32,
+        height: s.height.max(1) as u32,
+    }
+}
+
+#[tauri::command]
+async fn cancel_region_capture(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn(async move {
+        if let Some(ov) = app.get_webview_window("overlay") {
+            let _ = ov.close();
+        }
+        let state = app.state::<AppState>();
+        if let Ok(mut g) = state.captured_screen.lock() {
+            *g = None;
+        }
+        if let Ok(mut g) = state.captured_bmp.lock() {
+            *g = None;
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_result_card(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    if let Ok(mut p) = state.panel.lock() {
+        p.result = None;
+        p.touch();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn submit_region_action(
+    app: tauri::AppHandle,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    action: VisionAction,
+    prompt: Option<String>,
+) -> Result<(), String> {
+    let jpeg = {
+        let state = app.state::<AppState>();
+        let screen_opt = state
+            .captured_screen
+            .lock()
+            .map_err(|_| "capture lock poisoned")?
+            .take();
+        if let Ok(mut bmp) = state.captured_bmp.lock() {
+            *bmp = None;
+        }
+        let screen = screen_opt.ok_or_else(|| "no captured screen available".to_string())?;
+        crop_and_downscale_jpeg(&screen, x, y, w, h, 1280).map_err(|e| e.to_string())?
+    };
+
+    let action_label = match action {
+        VisionAction::Ask => "ask",
+        VisionAction::Translate => "translate",
+        VisionAction::Calculate => "calculate",
+        VisionAction::CopyText => "copy",
+    }
+    .to_string();
+
+    let (provider, panel_state, transport, cancel_rx) = {
+        let state = app.state::<AppState>();
+        let mut p = state.panel.lock().map_err(|_| "panel lock poisoned")?;
+        if let Some(tx) = p.cancel_tx.take() {
+            let _ = tx.send(true);
+        }
+        let (tx, rx) = watch::channel(false);
+        p.streaming = true;
+        p.cancel_tx = Some(tx);
+        p.touch();
+        p.result = Some(ResultCardSnapshot {
+            action: action_label.clone(),
+            text: String::new(),
+            streaming: true,
+            error: None,
+            error_message: None,
+        });
+        (
+            p.provider,
+            state.panel.clone(),
+            state.transport.clone(),
+            rx,
+        )
+    };
+
+    let app_for_ui = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(ov) = app_for_ui.get_webview_window("overlay") {
+            let _ = ov.close();
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let _ = open_or_focus_panel(&app_for_ui, false);
+        let _ = app_for_ui.emit_to(
+            "panel",
+            "panel:result-start",
+            ResultStartPayload {
+                action: action_label,
+            },
+        );
+
+        let key = match get_api_key(provider.as_str()) {
+            Ok(Some(k)) => k,
+            Ok(None) => String::new(),
+            Err(e) => {
+                finish_result_error(&app_for_ui, &panel_state, AiErrorKind::InvalidKey, e.to_string());
+                return;
+            }
+        };
+
+        let res = stream_vision(
+            &transport,
+            provider,
+            &key,
+            &jpeg,
+            action,
+            prompt.as_deref(),
+            cancel_rx,
+            |delta| {
+                if let Ok(mut p) = panel_state.lock() {
+                    p.touch();
+                    if let Some(r) = p.result.as_mut() {
+                        r.text.push_str(delta);
+                    }
+                }
+                let _ = app_for_ui.emit_to("panel", "panel:result-token", delta.to_string());
+            },
+        )
+        .await;
+
+        match res {
+            Ok(_) => {
+                if let Ok(mut p) = panel_state.lock() {
+                    p.streaming = false;
+                    p.cancel_tx = None;
+                    p.touch();
+                    if let Some(r) = p.result.as_mut() {
+                        r.streaming = false;
+                    }
+                }
+                let _ = app_for_ui.emit_to("panel", "panel:result-done", ());
+            }
+            Err(err) => {
+                finish_result_error(&app_for_ui, &panel_state, err.kind(), err.to_string());
+            }
+        }
+    });
+
+    Ok(())
+}
+
+fn finish_result_error(
+    app: &tauri::AppHandle,
+    panel_state: &Arc<Mutex<PanelState>>,
+    kind: AiErrorKind,
+    message: String,
+) {
+    if let Ok(mut p) = panel_state.lock() {
+        p.streaming = false;
+        p.cancel_tx = None;
+        p.touch();
+        if let Some(r) = p.result.as_mut() {
+            r.streaming = false;
+            r.error = Some(kind);
+            r.error_message = Some(message.clone());
+        }
+    }
+    let _ = app.emit_to(
+        "panel",
+        "panel:result-error",
+        ResultErrorPayload { kind, message },
+    );
 }
 
 #[tauri::command]
@@ -608,7 +867,7 @@ fn spawn_idle_panel_reaper(app: tauri::AppHandle) {
 
 fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Mini Jarvis", true, None::<&str>)?;
-    let capture = MenuItem::with_id(app, "capture", "Capture region (M3)", true, None::<&str>)?;
+    let capture = MenuItem::with_id(app, "capture", "Capture region", true, None::<&str>)?;
     let mute = CheckMenuItem::with_id(app, "mute", "Mute voice", true, initial_muted, None::<&str>)?;
     let dock_left = MenuItem::with_id(app, "dock_left", "Dock on left edge", true, None::<&str>)?;
     let dock_right = MenuItem::with_id(app, "dock_right", "Dock on right edge", true, None::<&str>)?;
@@ -637,6 +896,7 @@ fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "open" => toggle_mascot_and_panel(app),
+            "capture" => trigger_region_capture(app),
             "settings" => {
                 let _ = app.emit_to("mascot", "mascot:open", ());
                 let _ = open_or_focus_panel(app, true);
@@ -689,6 +949,7 @@ fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
 fn main() {
     let initial_cfg = load_config_from(&config_path()).unwrap_or_default();
     let initial_hotkey = initial_cfg.toggle_hotkey.clone();
+    let initial_capture_hotkey = initial_cfg.capture_hotkey.clone();
     let initial_muted = initial_cfg.muted;
     let initial_provider = LlmProvider::from_str_lossy(&initial_cfg.active_provider);
 
@@ -697,6 +958,23 @@ fn main() {
             config: Mutex::new(initial_cfg),
             panel: Arc::new(Mutex::new(PanelState::new(initial_provider))),
             transport: ReqwestTransport::new(),
+            captured_screen: Mutex::new(None),
+            captured_bmp: Mutex::new(None),
+        })
+        .register_uri_scheme_protocol("capture", |ctx, _req| {
+            let state = ctx.app_handle().state::<AppState>();
+            let bytes = state
+                .captured_bmp
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+                .unwrap_or_default();
+            Response::builder()
+                .status(200)
+                .header("Content-Type", "image/bmp")
+                .header("Access-Control-Allow-Origin", "*")
+                .body(bytes)
+                .unwrap_or_else(|_| Response::new(Vec::new()))
         })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             toggle_mascot_and_panel(app);
@@ -708,9 +986,21 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        toggle_mascot_and_panel(app);
+                .with_handler({
+                    let cap_hk = initial_capture_hotkey.clone();
+                    move |app, shortcut, event| {
+                        if event.state() == ShortcutState::Pressed {
+                            let s = shortcut.to_string();
+                            if s.eq_ignore_ascii_case(&cap_hk)
+                                || (shortcut.mods.contains(tauri_plugin_global_shortcut::Modifiers::CONTROL)
+                                    && shortcut.mods.contains(tauri_plugin_global_shortcut::Modifiers::SHIFT)
+                                    && shortcut.key == tauri_plugin_global_shortcut::Code::KeyS)
+                            {
+                                trigger_region_capture(app);
+                            } else {
+                                toggle_mascot_and_panel(app);
+                            }
+                        }
                     }
                 })
                 .build(),
@@ -732,6 +1022,9 @@ fn main() {
         .setup(move |app| {
             setup_tray(app, initial_muted)?;
             let _ = app.global_shortcut().register(initial_hotkey.as_str());
+            let _ = app
+                .global_shortcut()
+                .register(initial_capture_hotkey.as_str());
             let cfg = app
                 .state::<AppState>()
                 .config
@@ -758,6 +1051,10 @@ fn main() {
             cancel_chat_stream,
             retry_last_message,
             clear_chat,
+            get_overlay_bounds,
+            cancel_region_capture,
+            clear_result_card,
+            submit_region_action,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mini Jarvis");

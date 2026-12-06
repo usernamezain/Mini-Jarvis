@@ -250,6 +250,8 @@ Statuses: `STARTED`, `IN PROGRESS`, `BLOCKED`, `DONE`, `SUPERSEDED`, `NOTE`.
 2026-12-06 | M2-A5 | DONE | src-tauri/crates/ai/src/lib.rs + src/panel.ts (InvalidKey, RateLimited, Offline, Timeout, Cancelled + Retry/Settings) | User verifies error states
 2026-12-06 | M2-A6 | NOTE | Binary size 5,846,528 B (5.58 MB); panel open vs idle-destroy memory awaits M2-01 desktop check | User runs M2-01 locally
 2026-12-06 | M2-A7 | DONE | src-tauri/crates/ai/src/lib.rs (SseTransport trait + MockTransport; 3 tests passing on CI run 47631111578) | M2-01..M2-02 manual checks
+2026-12-06 | M2 | DONE | User tested Gemini + Groq chat and mascot click; fixes 3009c51 green on CI run 47639601849 | Start M3
+2026-12-06 | M3 | STARTED | User said "add next features to it" | Implement M3-A1..M3-A7 (virtual screen capture, Frame 4 overlay, Rust crop, vision ask/translate/calculate/copy)
 
 ## 11. Addenda: new items (append only)
 

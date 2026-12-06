@@ -129,3 +129,9 @@ The `src-tauri` workspace is split into focused crates to enforce separation of 
 - **Decision (Option A)**: Keep the WebView2 `mascot` window (`127.54 MB` total private commit across `mini-jarvis.exe` + 6 `msedgewebview2.exe` children; `308.01 MB` shared working set) rather than rewriting the mascot as a native Win32 layered window.
 - **Reasoning**: Private commit (`127.54 MB`) is under 150 MB, and keeping a single WebView2 renderer stack avoids maintaining a separate Direct2D/GDI animation path while `panel` and `overlay` remain lazily created and destroyed.
 
+### 1j. Windows Screen Capture API & Fallback (M3 / D6)
+- **Primary**: Win32 GDI `BitBlt` (`SRCCOPY`) from the virtual desktop DC (`GetDC(None)`) across `(SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN)` into a 32-bit top-down `DIBSection`.
+- **Reasoning**: Captures all monitors in one synchronous call (< 30 ms) *before* creating `overlay`, works identically on Windows 10 and Windows 11, and aligns 1:1 with virtual-screen physical pixels on mixed-DPI setups.
+- **Fallback / IPC**: `overlay` renders the frozen desktop via a custom `capture://localhost/screen.bmp` URI scheme backed by Rust memory (zero base64 IPC, zero disk writes). Cropping and downscaling (max 1280 px) happen in Rust via the `image` crate before any vision API call.
+- **Gemini & Groq Models (M2 Update)**: Gemini uses `gemini-3.5-flash-lite`; Groq uses `llama-3.1-8b-instant` (for text) and `meta-llama/llama-4-scout-17b-16e-instruct` (for vision, falling back cleanly if unavailable).
+

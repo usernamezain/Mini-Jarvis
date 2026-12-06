@@ -410,3 +410,50 @@ input:checked + .sw::after {
     animation: none;
   }
 }
+
+.rs {
+  flex: 1;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.lg {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--mu);
+  margin-bottom: 12px;
+}
+
+.out {
+  flex: 1;
+  min-height: 76px;
+  padding: 14px 0;
+  font-size: 15px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.sk {
+  display: block;
+  height: 14px;
+  border-radius: 6px;
+  margin: 8px 0;
+  background: linear-gradient(90deg, var(--s2) 30%, #2d2d38 50%, var(--s2) 70%);
+  background-size: 300% 100%;
+  animation: sh 1.2s linear infinite;
+}
+
+@keyframes sh {
+  to {
+    background-position: -300% 0;
+  }
+}
+
+.b.ok {
+  color: var(--ok);
+  border-color: var(--ok);
+}

@@ -13,3 +13,4 @@
 - `D-11` `whisper-rs`, `ort`, `cpal` behind cargo features, off by default -> `docs/DECISIONS.md#1f-cargo-feature-gating-for-ml-crates`
 - `D-12` Kokoro `kokoro-v1.0.int8.onnx` (~109-114 MB) + dynamic `onnxruntime.dll` (~11-14 MB) in `%APPDATA%/MiniJarvis/models/` -> `docs/DECISIONS.md#1g-kokoro-onnx-variant-sizes--binary-budget`
 - `D-13` Option A: Keep WebView2 mascot (127.54 MB private commit, 308.01 MB shared WS) -> `docs/DECISIONS.md#1i-mascot-idle-memory-budget-m1-decision`
+- `D-14` Win32 virtual-screen BitBlt capture + `capture://` URI scheme + Rust `image` crop (D6) -> `docs/DECISIONS.md#1j-windows-screen-capture-api--fallback-m3--d6`

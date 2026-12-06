@@ -6,6 +6,7 @@ license.workspace = true
 description = "Windows 10/11 Win32/UIA wrappers for monitors, capture, SendInput, and app control"
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 mini-jarvis-core = { path = "../core" }
 serde.workspace = true
 thiserror.workspace = true

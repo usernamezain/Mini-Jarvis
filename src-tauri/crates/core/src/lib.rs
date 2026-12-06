@@ -37,6 +37,7 @@ pub struct AppConfig {
     pub muted: bool,
     pub active_provider: String,
     pub toggle_hotkey: String,
+    pub capture_hotkey: String,
     pub panel_idle_destroy_secs: u64,
     pub model_idle_unload_secs: u64,
 }
@@ -49,6 +50,7 @@ impl Default for AppConfig {
             muted: false,
             active_provider: "gemini".to_string(),
             toggle_hotkey: "CommandOrControl+Shift+Space".to_string(),
+            capture_hotkey: "CommandOrControl+Shift+S".to_string(),
             panel_idle_destroy_secs: 60,
             model_idle_unload_secs: 120,
         }

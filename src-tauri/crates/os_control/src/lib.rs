@@ -1,14 +1,22 @@
 //! Windows OS integration: monitor/DPI geometry, screen capture, typing injection, and app control.
 
+use image::imageops::FilterType;
+use image::{ImageFormat, RgbaImage};
 use mini_jarvis_core::DockEdge;
 use serde::{Deserialize, Serialize};
+use std::io::Cursor;
 use thiserror::Error;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint,
+    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW,
+    MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, SRCCOPY,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+};
 
 /// Errors from Win32 / UIA OS control operations.
 #[derive(Debug, Error)]
@@ -131,6 +139,159 @@ pub fn mascot_window_bounds(
     }
 }
 
+/// Raw RGBA screenshot of the entire Windows virtual desktop.
+#[derive(Debug, Clone)]
+pub struct CapturedScreen {
+    pub origin_x: i32,
+    pub origin_y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Captures the full virtual screen across all monitors via Win32 GDI `BitBlt`.
+pub fn capture_virtual_screen() -> Result<CapturedScreen, OsControlError> {
+    // SAFETY: Win32 GDI handles and `CreateDIBSection` buffer are checked for null/failure and released before return.
+    unsafe {
+        let origin_x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let origin_y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        let height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if width <= 0 || height <= 0 {
+            return Err(OsControlError::Win32("invalid virtual screen size".into()));
+        }
+
+        let screen_dc = GetDC(None);
+        if screen_dc.is_invalid() {
+            return Err(OsControlError::Win32("GetDC(None) failed".into()));
+        }
+        let mem_dc = CreateCompatibleDC(Some(screen_dc));
+        if mem_dc.is_invalid() {
+            let _ = ReleaseDC(None, screen_dc);
+            return Err(OsControlError::Win32("CreateCompatibleDC failed".into()));
+        }
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height, // top-down DIB
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let mut bits: *mut core::ffi::c_void = core::ptr::null_mut();
+        let hbitmap = CreateDIBSection(Some(screen_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
+            .map_err(|e| {
+                let _ = DeleteDC(mem_dc);
+                let _ = ReleaseDC(None, screen_dc);
+                OsControlError::Win32(format!("CreateDIBSection failed: {e}"))
+            })?;
+
+        if bits.is_null() {
+            let _ = DeleteObject(hbitmap.into());
+            let _ = DeleteDC(mem_dc);
+            let _ = ReleaseDC(None, screen_dc);
+            return Err(OsControlError::Win32("CreateDIBSection returned null".into()));
+        }
+
+        let prev = SelectObject(mem_dc, hbitmap.into());
+        let ok = BitBlt(
+            mem_dc,
+            0,
+            0,
+            width,
+            height,
+            Some(screen_dc),
+            origin_x,
+            origin_y,
+            SRCCOPY,
+        )
+        .is_ok();
+
+        let byte_len = (width as usize) * (height as usize) * 4;
+        let mut rgba = vec![0u8; byte_len];
+        if ok {
+            let src = core::slice::from_raw_parts(bits as *const u8, byte_len);
+            for (dst_px, src_px) in rgba.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                dst_px[0] = src_px[2]; // R
+                dst_px[1] = src_px[1]; // G
+                dst_px[2] = src_px[0]; // B
+                dst_px[3] = 255;       // A
+            }
+        }
+
+        SelectObject(mem_dc, prev);
+        let _ = DeleteObject(hbitmap.into());
+        let _ = DeleteDC(mem_dc);
+        let _ = ReleaseDC(None, screen_dc);
+
+        if !ok {
+            return Err(OsControlError::Win32("BitBlt failed".into()));
+        }
+
+        Ok(CapturedScreen {
+            origin_x,
+            origin_y,
+            width: width as u32,
+            height: height as u32,
+            rgba,
+        })
+    }
+}
+
+/// Encodes `screen` as an uncompressed BMP for fast `capture://` protocol rendering.
+pub fn encode_bmp_bytes(screen: &CapturedScreen) -> Result<Vec<u8>, OsControlError> {
+    let img = RgbaImage::from_raw(screen.width, screen.height, screen.rgba.clone())
+        .ok_or_else(|| OsControlError::Win32("invalid RGBA buffer".into()))?;
+    let mut out = Vec::new();
+    img.write_to(&mut Cursor::new(&mut out), ImageFormat::Bmp)
+        .map_err(|e| OsControlError::Win32(e.to_string()))?;
+    Ok(out)
+}
+
+/// Crops `(x, y, w, h)` from `screen`, downscales so `max(w, h) <= max_side`, and encodes JPEG.
+pub fn crop_and_downscale_jpeg(
+    screen: &CapturedScreen,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    max_side: u32,
+) -> Result<Vec<u8>, OsControlError> {
+    if screen.width == 0 || screen.height == 0 {
+        return Err(OsControlError::Win32("empty screen capture".into()));
+    }
+    let cx = x.min(screen.width.saturating_sub(1));
+    let cy = y.min(screen.height.saturating_sub(1));
+    let cw = w.max(1).min(screen.width - cx);
+    let ch = h.max(1).min(screen.height - cy);
+
+    let img = RgbaImage::from_raw(screen.width, screen.height, screen.rgba.clone())
+        .ok_or_else(|| OsControlError::Win32("invalid RGBA buffer".into()))?;
+    let mut cropped = image::imageops::crop_imm(&img, cx, cy, cw, ch).to_image();
+
+    let longest = cw.max(ch);
+    if max_side > 0 && longest > max_side {
+        let scale = max_side as f64 / longest as f64;
+        let nw = ((cw as f64) * scale).round().max(1.0) as u32;
+        let nh = ((ch as f64) * scale).round().max(1.0) as u32;
+        cropped = image::imageops::resize(&cropped, nw, nh, FilterType::Triangle);
+    }
+
+    let rgb = image::DynamicImage::ImageRgba8(cropped).to_rgb8();
+    let mut out = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82);
+    encoder
+        .encode_image(&rgb)
+        .map_err(|e| OsControlError::Win32(e.to_string()))?;
+    Ok(out)
+}
+
 /// Computes physical window bounds for the `panel` adjacent to `mascot_rect`, clamped inside `work`.
 pub fn panel_window_bounds(
     work: &MonitorWorkArea,
@@ -163,6 +324,159 @@ pub fn panel_window_bounds(
         width,
         height,
     }
+}
+
+/// Raw RGBA screenshot of the entire Windows virtual desktop.
+#[derive(Debug, Clone)]
+pub struct CapturedScreen {
+    pub origin_x: i32,
+    pub origin_y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Captures the full virtual screen across all monitors via Win32 GDI `BitBlt`.
+pub fn capture_virtual_screen() -> Result<CapturedScreen, OsControlError> {
+    // SAFETY: Win32 GDI handles and `CreateDIBSection` buffer are checked for null/failure and released before return.
+    unsafe {
+        let origin_x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let origin_y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        let height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if width <= 0 || height <= 0 {
+            return Err(OsControlError::Win32("invalid virtual screen size".into()));
+        }
+
+        let screen_dc = GetDC(None);
+        if screen_dc.is_invalid() {
+            return Err(OsControlError::Win32("GetDC(None) failed".into()));
+        }
+        let mem_dc = CreateCompatibleDC(Some(screen_dc));
+        if mem_dc.is_invalid() {
+            let _ = ReleaseDC(None, screen_dc);
+            return Err(OsControlError::Win32("CreateCompatibleDC failed".into()));
+        }
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height, // top-down DIB
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let mut bits: *mut core::ffi::c_void = core::ptr::null_mut();
+        let hbitmap = CreateDIBSection(Some(screen_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
+            .map_err(|e| {
+                let _ = DeleteDC(mem_dc);
+                let _ = ReleaseDC(None, screen_dc);
+                OsControlError::Win32(format!("CreateDIBSection failed: {e}"))
+            })?;
+
+        if bits.is_null() {
+            let _ = DeleteObject(hbitmap.into());
+            let _ = DeleteDC(mem_dc);
+            let _ = ReleaseDC(None, screen_dc);
+            return Err(OsControlError::Win32("CreateDIBSection returned null".into()));
+        }
+
+        let prev = SelectObject(mem_dc, hbitmap.into());
+        let ok = BitBlt(
+            mem_dc,
+            0,
+            0,
+            width,
+            height,
+            Some(screen_dc),
+            origin_x,
+            origin_y,
+            SRCCOPY,
+        )
+        .is_ok();
+
+        let byte_len = (width as usize) * (height as usize) * 4;
+        let mut rgba = vec![0u8; byte_len];
+        if ok {
+            let src = core::slice::from_raw_parts(bits as *const u8, byte_len);
+            for (dst_px, src_px) in rgba.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                dst_px[0] = src_px[2]; // R
+                dst_px[1] = src_px[1]; // G
+                dst_px[2] = src_px[0]; // B
+                dst_px[3] = 255;       // A
+            }
+        }
+
+        SelectObject(mem_dc, prev);
+        let _ = DeleteObject(hbitmap.into());
+        let _ = DeleteDC(mem_dc);
+        let _ = ReleaseDC(None, screen_dc);
+
+        if !ok {
+            return Err(OsControlError::Win32("BitBlt failed".into()));
+        }
+
+        Ok(CapturedScreen {
+            origin_x,
+            origin_y,
+            width: width as u32,
+            height: height as u32,
+            rgba,
+        })
+    }
+}
+
+/// Encodes `screen` as an uncompressed BMP for fast `capture://` protocol rendering.
+pub fn encode_bmp_bytes(screen: &CapturedScreen) -> Result<Vec<u8>, OsControlError> {
+    let img = RgbaImage::from_raw(screen.width, screen.height, screen.rgba.clone())
+        .ok_or_else(|| OsControlError::Win32("invalid RGBA buffer".into()))?;
+    let mut out = Vec::new();
+    img.write_to(&mut Cursor::new(&mut out), ImageFormat::Bmp)
+        .map_err(|e| OsControlError::Win32(e.to_string()))?;
+    Ok(out)
+}
+
+/// Crops `(x, y, w, h)` from `screen`, downscales so `max(w, h) <= max_side`, and encodes JPEG.
+pub fn crop_and_downscale_jpeg(
+    screen: &CapturedScreen,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    max_side: u32,
+) -> Result<Vec<u8>, OsControlError> {
+    if screen.width == 0 || screen.height == 0 {
+        return Err(OsControlError::Win32("empty screen capture".into()));
+    }
+    let cx = x.min(screen.width.saturating_sub(1));
+    let cy = y.min(screen.height.saturating_sub(1));
+    let cw = w.max(1).min(screen.width - cx);
+    let ch = h.max(1).min(screen.height - cy);
+
+    let img = RgbaImage::from_raw(screen.width, screen.height, screen.rgba.clone())
+        .ok_or_else(|| OsControlError::Win32("invalid RGBA buffer".into()))?;
+    let mut cropped = image::imageops::crop_imm(&img, cx, cy, cw, ch).to_image();
+
+    let longest = cw.max(ch);
+    if max_side > 0 && longest > max_side {
+        let scale = max_side as f64 / longest as f64;
+        let nw = ((cw as f64) * scale).round().max(1.0) as u32;
+        let nh = ((ch as f64) * scale).round().max(1.0) as u32;
+        cropped = image::imageops::resize(&cropped, nw, nh, FilterType::Triangle);
+    }
+
+    let rgb = image::DynamicImage::ImageRgba8(cropped).to_rgb8();
+    let mut out = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82);
+    encoder
+        .encode_image(&rgb)
+        .map_err(|e| OsControlError::Win32(e.to_string()))?;
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -217,5 +531,21 @@ mod tests {
         let p = panel_window_bounds(&work, &mas, DockEdge::Right, 380, 560);
         assert!(p.x >= work.left && p.x + p.width <= work.right);
         assert!(p.y >= work.top && p.y + p.height <= work.bottom);
+    }
+
+    #[test]
+    fn crop_downscales_and_produces_valid_jpeg_and_bmp() {
+        let screen = CapturedScreen {
+            origin_x: 0,
+            origin_y: 0,
+            width: 2000,
+            height: 1000,
+            rgba: vec![128u8; 2000 * 1000 * 4],
+        };
+        let bmp = encode_bmp_bytes(&screen).expect("bmp encodes");
+        assert_eq!(&bmp[..2], b"BM");
+
+        let jpg = crop_and_downscale_jpeg(&screen, 100, 100, 1800, 900, 1280).expect("jpeg encodes");
+        assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
     }
 }

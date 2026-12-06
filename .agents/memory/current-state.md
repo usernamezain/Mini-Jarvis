@@ -1,5 +1,5 @@
-Milestone: M2 | Status: IN PROGRESS (code & CI green on run 47631111578; awaiting M2-01/M2-02 manual checks)
-Last action: Implemented lazy panel, Rust chat state, Gemini/Groq SSE streaming, keyring key setup, and Frame 2/7 UI; CI run 47631111578 green
-Next action: Wait for user to verify M2-01/M2-02 with dist-bin/src-tauri/target/release/mini-jarvis.exe and say "next" for M3
+Milestone: M3 | Status: IN PROGRESS
+Last action: Marked M2 DONE and started M3; recorded D6 screen capture decision in DECISIONS.md
+Next action: Implement virtual-screen BitBlt capture & Rust crop (os_control), vision SSE (ai), Frame 4 overlay & Frame 5 result card
 Blockers: none
-Waiting on user: Verify M2-01 (panel open vs idle destroy memory + rehydration) and M2-02 (keyring persistence), then say "next"
+Waiting on user: none

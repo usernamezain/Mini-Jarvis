@@ -1,5 +1,6 @@
 //! Local ML inference (Whisper STT, Kokoro TTS) and cloud LLM providers (Gemini, Groq).
 
+use base64::Engine as _;
 use bytes::Bytes;
 use futures_util::stream::BoxStream;
 use futures_util::StreamExt;
@@ -176,14 +177,73 @@ fn map_reqwest_err(err: reqwest::Error) -> AiError {
     }
 }
 
+/// Supported vision actions on a captured screen region.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisionAction {
+    Ask,
+    Translate,
+    Calculate,
+    CopyText,
+}
+
+/// Builds the concise instruction prompt for a region-capture vision action.
+pub fn vision_prompt(action: VisionAction, user_prompt: Option<&str>) -> String {
+    match action {
+        VisionAction::Ask => user_prompt
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Explain what is shown in this screen region concisely.")
+            .to_string(),
+        VisionAction::Translate => {
+            "Translate all visible text in this screen region into natural English. Output only the translation.".to_string()
+        }
+        VisionAction::Calculate => {
+            "Extract the numbers or math expression in this screen region and compute the exact result concisely. Show the calculation and final answer.".to_string()
+        }
+        VisionAction::CopyText => {
+            "Transcribe all visible text in this screen region verbatim, preserving line breaks. Output only the extracted text.".to_string()
+        }
+    }
+}
+
+/// Streams a multimodal vision response for a cropped JPEG region.
+#[allow(clippy::too_many_arguments)]
+pub async fn stream_vision<T, F>(
+    transport: &T,
+    provider: LlmProvider,
+    api_key: &str,
+    jpeg_bytes: &[u8],
+    action: VisionAction,
+    user_prompt: Option<&str>,
+    cancel_rx: watch::Receiver<bool>,
+    on_token: F,
+) -> Result<String, AiError>
+where
+    T: SseTransport,
+    F: FnMut(&str) + Send,
+{
+    if api_key.trim().is_empty() {
+        return Err(AiError::InvalidKey(provider.as_str().to_string()));
+    }
+    if *cancel_rx.borrow() {
+        return Err(AiError::Cancelled);
+    }
+
+    let prompt = vision_prompt(action, user_prompt);
+    let b64 = base64::engine::general_purpose::STANDARD.encode(jpeg_bytes);
+    let (url, headers, body) = build_vision_request(provider, api_key, &b64, &prompt);
+    stream_sse_request(transport, provider, url, headers, body, cancel_rx, on_token).await
+}
+
 /// Streams a chat response from `provider`, invoking `on_token` for each text delta.
 pub async fn stream_chat<T, F>(
     transport: &T,
     provider: LlmProvider,
     api_key: &str,
     turns: &[ChatTurn],
-    mut cancel_rx: watch::Receiver<bool>,
-    mut on_token: F,
+    cancel_rx: watch::Receiver<bool>,
+    on_token: F,
 ) -> Result<String, AiError>
 where
     T: SseTransport,
@@ -197,6 +257,22 @@ where
     }
 
     let (url, headers, body) = build_request(provider, api_key, turns);
+    stream_sse_request(transport, provider, url, headers, body, cancel_rx, on_token).await
+}
+
+async fn stream_sse_request<T, F>(
+    transport: &T,
+    provider: LlmProvider,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: Value,
+    mut cancel_rx: watch::Receiver<bool>,
+    mut on_token: F,
+) -> Result<String, AiError>
+where
+    T: SseTransport,
+    F: FnMut(&str) + Send,
+{
     let mut stream = tokio::select! {
         res = transport.post_sse(url, headers, body) => res?,
         _ = cancel_rx.changed() => {
@@ -295,6 +371,44 @@ fn build_request(
                 }),
             )
         }
+    }
+}
+
+fn build_vision_request(
+    provider: LlmProvider,
+    api_key: &str,
+    jpeg_b64: &str,
+    prompt: &str,
+) -> (String, Vec<(String, String)>, Value) {
+    match provider {
+        LlmProvider::Gemini => (
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse".to_string(),
+            vec![("x-goog-api-key".to_string(), api_key.to_string())],
+            json!({
+                "contents": [{
+                    "role": "user",
+                    "parts": [
+                        { "inline_data": { "mime_type": "image/jpeg", "data": jpeg_b64 } },
+                        { "text": prompt }
+                    ]
+                }]
+            }),
+        ),
+        LlmProvider::Groq => (
+            "https://api.groq.com/openai/v1/chat/completions".to_string(),
+            vec![("Authorization".to_string(), format!("Bearer {api_key}"))],
+            json!({
+                "model": "meta-llama/llama-4-scout-17b-16e-instruct",
+                "stream": true,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{jpeg_b64}") } },
+                        { "type": "text", "text": prompt }
+                    ]
+                }]
+            }),
+        ),
     }
 }
 
@@ -487,5 +601,28 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(cancelled.kind(), AiErrorKind::Cancelled);
+    }
+
+    #[tokio::test]
+    async fn streams_vision_actions_with_mock_transport() {
+        let transport = MockTransport {
+            result: Ok(vec![Ok(Bytes::from(
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"$240.00\"}]}}]}\n\n",
+            ))]),
+        };
+        let (_tx, rx) = watch::channel(false);
+        let res = stream_vision(
+            &transport,
+            LlmProvider::Gemini,
+            "key",
+            &[0xFF, 0xD8, 0xFF],
+            VisionAction::Calculate,
+            None,
+            rx,
+            |_| {},
+        )
+        .await
+        .expect("vision stream succeeds");
+        assert_eq!(res, "$240.00");
     }
 }

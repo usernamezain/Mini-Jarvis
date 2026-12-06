@@ -19,6 +19,14 @@ interface ChatMessage {
   error_message: string | null;
 }
 
+interface ResultCardSnapshot {
+  action: string;
+  text: string;
+  streaming: boolean;
+  error: ErrorKind | null;
+  error_message: string | null;
+}
+
 interface PanelSnapshot {
   provider: Provider;
   messages: ChatMessage[];
@@ -27,6 +35,7 @@ interface PanelSnapshot {
   groq_configured: boolean;
   dock_edge: "left" | "right";
   muted: boolean;
+  result: ResultCardSnapshot | null;
 }
 
 interface KeyStatus {
@@ -39,6 +48,11 @@ const segi = document.getElementById("segi") as HTMLElement | null;
 const gearBtn = document.getElementById("gear-btn") as HTMLButtonElement | null;
 const closeBtn = document.getElementById("close-btn") as HTMLButtonElement | null;
 const chatView = document.getElementById("chat-view") as HTMLElement | null;
+const resultView = document.getElementById("result-view") as HTMLElement | null;
+const resAction = document.getElementById("res-action") as HTMLSpanElement | null;
+const resOut = document.getElementById("res-out") as HTMLDivElement | null;
+const resBack = document.getElementById("res-back") as HTMLButtonElement | null;
+const resCopy = document.getElementById("res-copy") as HTMLButtonElement | null;
 const settingsView = document.getElementById("settings-view") as HTMLElement | null;
 const msgsEl = document.getElementById("msgs") as HTMLDivElement | null;
 const form = document.getElementById("prompt-form") as HTMLFormElement | null;
@@ -57,6 +71,7 @@ const dockRightToggle = document.getElementById("dock-right") as HTMLInputElemen
 let streaming = false;
 let messages: ChatMessage[] = [];
 let showSettings = false;
+let resultCard: ResultCardSnapshot | null = null;
 
 function setProviderUi(provider: Provider): void {
   const idx = provider === "groq" ? 1 : 0;
@@ -74,8 +89,29 @@ function setStreamingUi(isStreaming: boolean): void {
 
 function setSettingsOpen(open: boolean): void {
   showSettings = open;
-  if (chatView) chatView.hidden = open;
+  if (chatView) chatView.hidden = open || resultCard !== null;
+  if (resultView) resultView.hidden = open || resultCard === null;
   if (settingsView) settingsView.hidden = !open;
+}
+
+function renderResultCard(): void {
+  if (!resultView || !resOut || !resAction) return;
+  if (!resultCard) {
+    setSettingsOpen(showSettings);
+    return;
+  }
+  if (chatView) chatView.hidden = true;
+  if (settingsView) settingsView.hidden = true;
+  resultView.hidden = false;
+  resAction.textContent = resultCard.action.toUpperCase();
+
+  if (resultCard.streaming && !resultCard.text) {
+    resOut.innerHTML = '<i class="sk"></i><i class="sk" style="width:70%"></i>';
+  } else if (resultCard.error) {
+    resOut.textContent = friendlyError(resultCard.error, resultCard.error_message);
+  } else {
+    resOut.textContent = resultCard.text;
+  }
 }
 
 function updateKeyChecks(status: KeyStatus): void {
@@ -193,7 +229,9 @@ async function rehydrate(): Promise<void> {
   if (dockRightToggle) {
     dockRightToggle.checked = snap.dock_edge === "right";
   }
+  resultCard = snap.result;
   renderMessages();
+  if (resultCard) renderResultCard();
 }
 
 segButtons.forEach((btn) => {
@@ -327,6 +365,56 @@ void listen<{ id: number; kind: ErrorKind; message: string }>("panel:error", (ev
     target.error_message = event.payload.message;
   }
   renderMessages();
+});
+
+resBack?.addEventListener("click", () => {
+  resultCard = null;
+  void invoke("clear_result_card");
+  setSettingsOpen(false);
+});
+
+resCopy?.addEventListener("click", () => {
+  if (!resultCard?.text) return;
+  void navigator.clipboard?.writeText(resultCard.text).then(() => {
+    const span = resCopy.querySelector("span");
+    resCopy.classList.add("ok");
+    if (span) span.textContent = "Copied";
+    setTimeout(() => {
+      resCopy.classList.remove("ok");
+      if (span) span.textContent = "Copy";
+    }, 1400);
+  });
+});
+
+void listen<{ action: string }>("panel:result-start", (event) => {
+  resultCard = {
+    action: event.payload.action,
+    text: "",
+    streaming: true,
+    error: null,
+    error_message: null,
+  };
+  renderResultCard();
+});
+
+void listen<string>("panel:result-token", (event) => {
+  if (!resultCard) return;
+  resultCard.text += event.payload;
+  renderResultCard();
+});
+
+void listen("panel:result-done", () => {
+  if (!resultCard) return;
+  resultCard.streaming = false;
+  renderResultCard();
+});
+
+void listen<{ kind: ErrorKind; message: string }>("panel:result-error", (event) => {
+  if (!resultCard) return;
+  resultCard.streaming = false;
+  resultCard.error = event.payload.kind;
+  resultCard.error_message = event.payload.message;
+  renderResultCard();
 });
 
 void listen("panel:open-settings", () => {
