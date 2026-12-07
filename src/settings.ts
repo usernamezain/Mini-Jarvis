@@ -16,6 +16,7 @@ interface SettingsState {
   typing_delay_ms: number;
   accurate_dictation_mode: boolean;
   wake_word_enabled: boolean;
+  auto_update: boolean;
   auto_speak_responses: boolean;
   kokoro_voice: string;
   conflicts: string[];
@@ -35,11 +36,13 @@ const themeSel = document.getElementById("theme-select") as HTMLSelectElement;
 const typingSpeedSel = document.getElementById("typing-speed") as HTMLSelectElement;
 const accurateModeChk = document.getElementById("accurate-mode") as HTMLInputElement;
 const wakeWordChk = document.getElementById("wake-word") as HTMLInputElement;
+const autoUpdateChk = document.getElementById("auto-update") as HTMLInputElement;
 const kokoroVoiceSel = document.getElementById("kokoro-voice") as HTMLSelectElement;
 const autoSpeakChk = document.getElementById("auto-speak") as HTMLInputElement;
 const conflictBanner = document.getElementById("conflict-banner") as HTMLDivElement;
 const keysStatus = document.getElementById("keys-status") as HTMLSpanElement;
 const modelsStatus = document.getElementById("models-status") as HTMLSpanElement;
+const updateStatus = document.getElementById("update-status") as HTMLSpanElement;
 const saveStatus = document.getElementById("save-status") as HTMLSpanElement;
 
 function applyState(s: SettingsState): void {
@@ -57,6 +60,7 @@ function applyState(s: SettingsState): void {
   typingSpeedSel.value = String(s.typing_delay_ms);
   accurateModeChk.checked = s.accurate_dictation_mode;
   wakeWordChk.checked = s.wake_word_enabled;
+  autoUpdateChk.checked = s.auto_update;
   kokoroVoiceSel.value = s.kokoro_voice;
   autoSpeakChk.checked = s.auto_speak_responses;
   if (s.conflicts.length > 0) {
@@ -113,6 +117,7 @@ document.getElementById("save-settings-btn")?.addEventListener("click", async ()
         typing_delay_ms: Number(typingSpeedSel.value || 18),
         accurate_dictation_mode: accurateModeChk.checked,
         wake_word_enabled: wakeWordChk.checked,
+        auto_update: autoUpdateChk.checked,
         auto_speak_responses: autoSpeakChk.checked,
         kokoro_voice: kokoroVoiceSel.value,
       },
@@ -144,18 +149,67 @@ interface ModelDownloadProgress {
   total_steps: number;
 }
 
+let dlStep = 0;
+let dlStartedAt = 0;
+
+function formatEta(secs: number): string {
+  if (!Number.isFinite(secs) || secs <= 0) return "";
+  if (secs < 60) return `~${Math.ceil(secs)}s left`;
+  const m = Math.floor(secs / 60);
+  const s = Math.ceil(secs % 60);
+  return `~${m}m ${s}s left`;
+}
+
 void listen<ModelDownloadProgress>("models:download-progress", (e) => {
   const p = e.payload;
+  if (p.step !== dlStep || p.downloaded === 0) {
+    dlStep = p.step;
+    dlStartedAt = performance.now();
+  }
   if (dlProgress) dlProgress.hidden = false;
   const dlMb = (p.downloaded / (1024 * 1024)).toFixed(1);
+  const elapsedSec = Math.max(0.2, (performance.now() - dlStartedAt) / 1000);
+  const bps = p.downloaded / elapsedSec;
+  const mbps = (bps / (1024 * 1024)).toFixed(1);
   if (p.total && p.total > 0) {
     const pct = Math.min(100, Math.round((p.downloaded / p.total) * 100));
     const totMb = (p.total / (1024 * 1024)).toFixed(1);
+    const eta = bps > 1024 ? formatEta((p.total - p.downloaded) / bps) : "";
     if (dlFill) dlFill.style.width = `${pct}%`;
-    if (dlLabel) dlLabel.textContent = `[${p.step}/${p.total_steps}] ${p.label}: ${dlMb} / ${totMb} MB (${pct}%)`;
+    if (dlLabel) {
+      dlLabel.textContent = `[${p.step}/${p.total_steps}] ${p.label}: ${dlMb} / ${totMb} MB (${pct}%) · ${mbps} MB/s${eta ? ` · ${eta}` : ""}`;
+    }
   } else {
     if (dlFill) dlFill.style.width = "35%";
-    if (dlLabel) dlLabel.textContent = `[${p.step}/${p.total_steps}] ${p.label}: ${dlMb} MB`;
+    if (dlLabel) dlLabel.textContent = `[${p.step}/${p.total_steps}] ${p.label}: ${dlMb} MB · ${mbps} MB/s`;
+  }
+});
+
+interface UpdateCheckResult {
+  update_available: boolean;
+  current_size: number;
+  remote_size: number;
+  published_at: string;
+  download_url: string;
+}
+
+document.getElementById("update-now-btn")?.addEventListener("click", async () => {
+  updateStatus.textContent = "Checking GitHub releases...";
+  updateStatus.className = "status-msg";
+  try {
+    const info = await invoke<UpdateCheckResult>("check_for_update");
+    if (!info.update_available) {
+      updateStatus.textContent = "Already up to date";
+      updateStatus.className = "status-msg ok";
+      return;
+    }
+    const mb = (info.remote_size / (1024 * 1024)).toFixed(1);
+    updateStatus.textContent = `Downloading update (${mb} MB)...`;
+    if (dlProgress) dlProgress.hidden = false;
+    await invoke("install_update");
+  } catch (err) {
+    updateStatus.textContent = String(err);
+    updateStatus.className = "status-msg err";
   }
 });
 

@@ -22,6 +22,7 @@ export default defineConfig({
         menu: resolve(__dirname, "src/menu.html"),
         listening: resolve(__dirname, "src/listening.html"),
         panel: resolve(__dirname, "src/panel.html"),
+        do: resolve(__dirname, "src/do.html"),
         settings: resolve(__dirname, "src/settings.html"),
         notes: resolve(__dirname, "src/notes.html"),
         overlay: resolve(__dirname, "src/overlay.html"),

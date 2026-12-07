@@ -52,6 +52,8 @@ const LISTENING_LOGICAL_W: i32 = 300;
 const LISTENING_LOGICAL_H: i32 = 148;
 const PANEL_LOGICAL_W: i32 = 360;
 const PANEL_LOGICAL_H: i32 = 310;
+const DO_LOGICAL_W: i32 = 340;
+const DO_LOGICAL_H: i32 = 220;
 const SETTINGS_LOGICAL_W: i32 = 430;
 const SETTINGS_LOGICAL_H: i32 = 560;
 const NOTES_LOGICAL_W: i32 = 540;
@@ -181,6 +183,7 @@ struct AppState {
     last_dictation_hwnd: Mutex<Option<isize>>,
     last_listening_placement: Mutex<Option<PlacementPayload>>,
     last_panel_placement: Mutex<Option<PlacementPayload>>,
+    last_do_placement: Mutex<Option<PlacementPayload>>,
     panel_non_activating: AtomicBool,
 }
 
@@ -247,6 +250,7 @@ struct SettingsSnapshot {
     typing_delay_ms: u64,
     accurate_dictation_mode: bool,
     wake_word_enabled: bool,
+    auto_update: bool,
     auto_speak_responses: bool,
     kokoro_voice: String,
     conflicts: Vec<String>,
@@ -267,6 +271,7 @@ struct SaveSettingsPayload {
     typing_delay_ms: u64,
     accurate_dictation_mode: bool,
     wake_word_enabled: bool,
+    auto_update: bool,
     auto_speak_responses: bool,
     kokoro_voice: String,
 }
@@ -337,6 +342,61 @@ fn position_panel(app: &tauri::AppHandle, cfg: &AppConfig) {
     );
     let _ = panel.set_size(PhysicalSize::new(rect.width as u32, rect.height as u32));
     let _ = panel.set_position(PhysicalPosition::new(rect.x, rect.y));
+}
+
+fn open_do_window(app: &tauri::AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let target = capture_target_now(app);
+    let anchor = target
+        .as_ref()
+        .map(|t| capture_caret_anchor_rect(t.hwnd))
+        .unwrap_or_else(|| capture_caret_anchor_rect(0));
+    let work = work_area_for_rect(&anchor);
+    let placement = place_popup_in_work_area(
+        &work,
+        anchor,
+        DO_LOGICAL_W,
+        DO_LOGICAL_H,
+        POPUP_SHADOW_PAD,
+    );
+    let pl_payload = PlacementPayload {
+        flipped_up: placement.flipped_up,
+        tail_x: placement.tail_x,
+    };
+    if let Ok(mut g) = state.last_do_placement.lock() {
+        *g = Some(pl_payload);
+    }
+
+    if let Some(win) = app.get_webview_window("do") {
+        let _ = win.set_size(PhysicalSize::new(
+            placement.win_w as u32,
+            placement.win_h as u32,
+        ));
+        let _ = win.set_position(PhysicalPosition::new(placement.win_x, placement.win_y));
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = app.emit_to("do", "do:placement", pl_payload);
+        return Ok(());
+    }
+
+    let scale = work.dpi.max(96) as f64 / 96.0;
+    let logical_w = (placement.popup_w + placement.shadow_pad * 2) as f64;
+    let logical_h = (placement.popup_h + placement.shadow_pad * 2) as f64;
+    let win = WebviewWindowBuilder::new(app, "do", WebviewUrl::App("do.html".into()))
+        .title("Pokey Do")
+        .inner_size(logical_w, logical_h)
+        .position(placement.win_x as f64 / scale, placement.win_y as f64 / scale)
+        .visible(true)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ = win.set_focus();
+    let _ = app.emit_to("do", "do:placement", pl_payload);
+    Ok(())
 }
 
 fn open_or_focus_panel(app: &tauri::AppHandle, open_settings_flag: bool) -> Result<(), String> {
@@ -1331,8 +1391,7 @@ fn menu_action(app: tauri::AppHandle, action: String) {
                 let _ = app_h.emit_to("panel", "panel:mode", "ask");
             }
             "do" => {
-                let _ = open_or_focus_panel(&app_h, false);
-                let _ = app_h.emit_to("panel", "panel:mode", "do");
+                let _ = open_do_window(&app_h);
             }
             "capture" => trigger_region_capture(&app_h),
             "settings" => {
@@ -1435,6 +1494,7 @@ fn build_settings_snapshot(cfg: &AppConfig) -> SettingsSnapshot {
         typing_delay_ms: cfg.typing_delay_ms,
         accurate_dictation_mode: cfg.accurate_dictation_mode,
         wake_word_enabled: cfg.wake_word_enabled,
+        auto_update: cfg.auto_update,
         auto_speak_responses: cfg.auto_speak_responses,
         kokoro_voice: cfg.kokoro_voice.clone(),
         conflicts: shortcut_conflicts(cfg),
@@ -1501,6 +1561,7 @@ fn save_settings(
         guard.typing_delay_ms = payload.typing_delay_ms;
         guard.accurate_dictation_mode = payload.accurate_dictation_mode;
         guard.wake_word_enabled = payload.wake_word_enabled;
+        guard.auto_update = payload.auto_update;
         guard.auto_speak_responses = payload.auto_speak_responses;
         guard.kokoro_voice = payload.kokoro_voice;
         *guard = guard.clone().sanitized();
@@ -2153,6 +2214,120 @@ fn spawn_wake_word_loop(app: tauri::AppHandle) {
             .wake_word_running
             .store(false, Ordering::Relaxed);
     });
+}
+
+#[tauri::command]
+fn do_ready(app: tauri::AppHandle, state: tauri::State<'_, AppState>) {
+    if let Ok(g) = state.last_do_placement.lock()
+        && let Some(pl) = *g
+    {
+        let _ = app.emit_to("do", "do:placement", pl);
+    }
+    if let Some(win) = app.get_webview_window("do") {
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct UpdateCheckResult {
+    update_available: bool,
+    current_size: u64,
+    remote_size: u64,
+    published_at: String,
+    download_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhReleaseAsset {
+    name: String,
+    size: u64,
+    browser_download_url: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhReleaseResponse {
+    assets: Vec<GhReleaseAsset>,
+}
+
+async fn fetch_latest_release_info() -> Result<UpdateCheckResult, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get("https://api.github.com/repos/usernamezain/Mini-Jarvis/releases/tags/dev-latest")
+        .header("User-Agent", "Mini-Jarvis-Updater")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("GitHub API HTTP {}", resp.status().as_u16()));
+    }
+    let rel: GhReleaseResponse = resp.json().await.map_err(|e| e.to_string())?;
+    let asset = rel
+        .assets
+        .into_iter()
+        .find(|a| a.name.eq_ignore_ascii_case("mini-jarvis.exe"))
+        .ok_or_else(|| "mini-jarvis.exe asset not found in dev-latest".to_string())?;
+    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let current_size = std::fs::metadata(&current_exe).map(|m| m.len()).unwrap_or(0);
+    Ok(UpdateCheckResult {
+        update_available: current_size != 0 && asset.size != current_size,
+        current_size,
+        remote_size: asset.size,
+        published_at: asset.updated_at,
+        download_url: asset.browser_download_url,
+    })
+}
+
+#[tauri::command]
+async fn check_for_update() -> Result<UpdateCheckResult, String> {
+    fetch_latest_release_info().await
+}
+
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let info = fetch_latest_release_info().await?;
+    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let update_dir = app_data_dir().join("update");
+    std::fs::create_dir_all(&update_dir).map_err(|e| e.to_string())?;
+    let staged = update_dir.join("mini-jarvis.new.exe");
+    let _ = std::fs::remove_file(&staged);
+
+    download_file_with_progress(&info.download_url, &staged, |downloaded, total| {
+        let _ = app.emit_to(
+            "settings",
+            "models:download-progress",
+            ModelDownloadProgress {
+                label: "Pokey Update".to_string(),
+                downloaded,
+                total,
+                step: 1,
+                total_steps: 1,
+            },
+        );
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let pid = std::process::id();
+    let ps1 = update_dir.join("apply_update.ps1");
+    let script = format!(
+        "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 350; Move-Item -Force -Path '{}' -Destination '{}'; Start-Process -FilePath '{}'",
+        staged.display().to_string().replace('\'', "''"),
+        current_exe.display().to_string().replace('\'', "''"),
+        current_exe.display().to_string().replace('\'', "''"),
+    );
+    std::fs::write(&ps1, script).map_err(|e| e.to_string())?;
+    std::process::Command::new("powershell")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&ps1)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -3058,6 +3233,7 @@ fn main() {
             last_dictation_hwnd: Mutex::new(None),
             last_listening_placement: Mutex::new(None),
             last_panel_placement: Mutex::new(None),
+            last_do_placement: Mutex::new(None),
             panel_non_activating: AtomicBool::new(false),
         })
         .register_uri_scheme_protocol("capture", |ctx, _req| {
@@ -3102,9 +3278,7 @@ fn main() {
                         let _ = open_or_focus_panel(app, false);
                         let _ = app.emit_to("panel", "panel:mode", "ask");
                     } else if matches_chord(shortcut, &cfg.do_hotkey) {
-                        let _ = app.emit_to("mascot", "mascot:open", ());
-                        let _ = open_or_focus_panel(app, false);
-                        let _ = app.emit_to("panel", "panel:mode", "do");
+                        let _ = open_do_window(app);
                     } else if matches_chord(shortcut, &cfg.capture_hotkey) {
                         trigger_region_capture(app);
                     } else if matches_chord(shortcut, &cfg.toggle_hotkey) {
@@ -3203,6 +3377,9 @@ fn main() {
             cancel_close_app,
             execute_do_command,
             panel_ready,
+            do_ready,
+            check_for_update,
+            install_update,
             set_dock_config,
             toggle_panel,
             get_panel_state,

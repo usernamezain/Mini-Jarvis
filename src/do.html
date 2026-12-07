@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pokey Do</title>
+    <link rel="stylesheet" href="./do.css" />
+  </head>
+  <body>
+    <main class="pop" id="do-card">
+      <span class="tl" id="tail" aria-hidden="true"></span>
+      <header class="ph" data-tauri-drag-region>
+        <i class="mk s" id="do-mk"><u></u><u></u></i>
+        <b data-tauri-drag-region>Pokey Do</b>
+        <em id="do-status" data-tauri-drag-region>Ready</em>
+        <button id="do-close" class="b sm" type="button" title="Close (Esc)" aria-label="Close">
+          <svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </header>
+
+      <div class="do-body" id="do-body">
+        <p class="do-hint">Open/close any app, or write a draft into the focused field.</p>
+      </div>
+
+      <form id="do-form" class="inp">
+        <input id="do-in" class="in" type="text" placeholder="Tell Pokey what to do... (Enter)" autocomplete="off" />
+      </form>
+    </main>
+    <script type="module" src="./do.ts"></script>
+  </body>
+</html>

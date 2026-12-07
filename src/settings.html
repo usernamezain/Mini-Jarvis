@@ -129,7 +129,7 @@
       </section>
 
       <section class="group">
-        <h2>Mascot &amp; Target Allow-List</h2>
+        <h2>Mascot &amp; Updates</h2>
         <label class="field">
           <span>Dock Edge</span>
           <select id="dock-edge">
@@ -141,6 +141,14 @@
           <span>Target Allow-List (optional, comma-separated titles)</span>
           <input id="allow-list" type="text" placeholder="Leave empty to allow all non-elevated apps" />
         </label>
+        <label class="row-actions" style="cursor:pointer;">
+          <input id="auto-update" type="checkbox" style="width:auto;" />
+          <span style="font-size:12px;">Auto-update Pokey from GitHub releases</span>
+        </label>
+        <div class="row-actions">
+          <button class="btn-secondary" id="update-now-btn" type="button">Check &amp; Update Now</button>
+          <span class="status-msg" id="update-status"></span>
+        </div>
       </section>
     </div>
 
