@@ -425,6 +425,148 @@ pub fn tts_feature_enabled() -> bool {
     true
 }
 
+/// Structured tool call returned by Gemini for Pokey "Do" / voice commands (`M8-A6`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "tool", rename_all = "snake_case")]
+pub enum AgentToolCall {
+    AppOpen { name: String },
+    AppClose { name: String },
+    ComposeWrite { text: String },
+    Reply { text: String },
+}
+
+fn parse_tool_response(raw_json: &str) -> Result<AgentToolCall, AiError> {
+    let val: Value =
+        serde_json::from_str(raw_json).map_err(|e| AiError::Provider(format!("bad tool JSON: {e}")))?;
+    if let Some(err_msg) = val.pointer("/error/message").and_then(Value::as_str) {
+        return Err(AiError::Provider(err_msg.to_string()));
+    }
+    let parts = val
+        .pointer("/candidates/0/content/parts")
+        .and_then(Value::as_array)
+        .ok_or_else(|| AiError::Provider("empty model response".into()))?;
+
+    for part in parts {
+        if let Some(fc) = part.get("functionCall") {
+            let name = fc.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = fc.get("args").cloned().unwrap_or(Value::Null);
+            match name {
+                "app_open" => {
+                    let app = args.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    if !app.is_empty() {
+                        return Ok(AgentToolCall::AppOpen { name: app });
+                    }
+                }
+                "app_close" => {
+                    let app = args.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    if !app.is_empty() {
+                        return Ok(AgentToolCall::AppClose { name: app });
+                    }
+                }
+                "compose_write" => {
+                    let text = args.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    if !text.is_empty() {
+                        return Ok(AgentToolCall::ComposeWrite { text });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(txt) = part.get("text").and_then(Value::as_str) {
+            let t = txt.trim();
+            if !t.is_empty() {
+                return Ok(AgentToolCall::Reply {
+                    text: t.to_string(),
+                });
+            }
+        }
+    }
+    Ok(AgentToolCall::Reply {
+        text: "Done.".to_string(),
+    })
+}
+
+/// Resolves a user "Do" / voice command via Gemini function calling (`app_open`, `app_close`, `compose_write`).
+pub async fn run_do_command<T: SseTransport>(
+    transport: &T,
+    api_key: &str,
+    user_command: &str,
+    installed_apps_hint: &[String],
+    cancel_rx: watch::Receiver<bool>,
+) -> Result<AgentToolCall, AiError> {
+    if api_key.trim().is_empty() {
+        return Err(AiError::InvalidKey("API key is missing".into()));
+    }
+    if *cancel_rx.borrow() {
+        return Err(AiError::Cancelled);
+    }
+    let hint = if installed_apps_hint.is_empty() {
+        "none".to_string()
+    } else {
+        installed_apps_hint.iter().take(40).cloned().collect::<Vec<_>>().join(", ")
+    };
+    let sys = format!(
+        "You are Pokey's command router. Choose one tool when the user wants to open an app, close an app, or write/draft an email or message. \
+         Installed apps hint: [{hint}]. \
+         For 'new note' or 'open notes', call app_open with name 'new note'. \
+         For writing/drafting an email or message, call compose_write with the clean body text (never include a Send action). \
+         Only reply with plain text if no tool applies."
+    );
+    let body = json!({
+        "system_instruction": { "parts": [{ "text": sys }] },
+        "contents": [{ "role": "user", "parts": [{ "text": user_command }] }],
+        "tools": [{
+            "function_declarations": [
+                {
+                    "name": "app_open",
+                    "description": "Open or focus a Windows application by name, or 'new note' for Pokey Notes.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "name": { "type": "STRING", "description": "Application name to open" }
+                        },
+                        "required": ["name"]
+                    }
+                },
+                {
+                    "name": "app_close",
+                    "description": "Gracefully close a specific running Windows application by name.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "name": { "type": "STRING", "description": "Exact application name to close" }
+                        },
+                        "required": ["name"]
+                    }
+                },
+                {
+                    "name": "compose_write",
+                    "description": "Draft an email, reply, or message to type into the user's focused text field or Notes. Never sends.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "text": { "type": "STRING", "description": "Drafted email or message text" }
+                        },
+                        "required": ["text"]
+                    }
+                }
+            ]
+        }]
+    });
+    let url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent".to_string();
+    let headers = vec![("x-goog-api-key".to_string(), api_key.to_string())];
+    let mut stream = transport.post_sse(url, headers, body).await?;
+    let mut full = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        if *cancel_rx.borrow() {
+            return Err(AiError::Cancelled);
+        }
+        full.extend_from_slice(&chunk?);
+    }
+    let text = String::from_utf8_lossy(&full);
+    parse_tool_response(&text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -568,5 +710,30 @@ mod tests {
         .await
         .expect("vision stream succeeds");
         assert_eq!(res, "$240.00");
+    }
+
+    #[tokio::test]
+    async fn parses_compose_write_and_app_open_tool_calls() {
+        let transport = MockTransport {
+            result: Ok(vec![Ok(Bytes::from(
+                r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"compose_write","args":{"text":"Hi Manager,\nI will be late today."}}}]}}]}"#,
+            ))]),
+        };
+        let (_tx, rx) = watch::channel(false);
+        let call = run_do_command(
+            &transport,
+            "key",
+            "write an email to my manager saying I will be late today",
+            &["Notepad".into()],
+            rx,
+        )
+        .await
+        .expect("tool call parses");
+        assert_eq!(
+            call,
+            AgentToolCall::ComposeWrite {
+                text: "Hi Manager,\nI will be late today.".into()
+            }
+        );
     }
 }

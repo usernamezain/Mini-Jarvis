@@ -54,3 +54,10 @@
 - `src/panel.html|css|ts`: draggable header (`data-tauri-drag-region`), `380ms` spring pop-in + `200ms` reverse close, `renderMarkdownSafe()` (escape-first, headings/lists/code/bold/italic so `##` never shows), `stripMarkdown()` for Copy/Type, and `Pokey` naming.
 - `src-tauri/src/main.rs`: capture answers anchor near selected region (`non_activating`), mascot states emitted on chat/vision/TTS lifecycle, tray updated to `Pokey`.
 - Verified on Windows CI run `47781845656` (`7d11478`, `14m20s`, 18 unit tests passed, clippy clean). Uploaded `mini-jarvis.exe` to `dev-latest`.
+
+## 2026-12-07 — STEP 4 (M5-A6 / M5-A7 App Open & Close Rework)
+- Added `Win32_UI_Shell` to `src-tauri/Cargo.toml` and `auto_close_allowed_apps` to `AppConfig`.
+- Created `src-tauri/crates/os_control/src/app_control.rs`: `index_installed_apps()`, `resolve_app_matches()`, `open_app_by_name()` (focuses existing running window first, else launches via `ShellExecuteW`), `is_protected_process()`, `resolve_close_target()`, `close_app_graceful()` (`WM_CLOSE` only), plus 2 unit tests.
+- Created `src/confirm.html|css|ts` + `capabilities/confirm.json`: non-activating confirmation popup (`Close <App>?` + per-app `"Always allow"` checkbox).
+- Wired `open_app`, `request_close_app`, `confirm_ready`, `confirm_close_app`, `cancel_close_app`, `list_installed_apps` in `src-tauri/src/main.rs` (including `"new note"` -> Pokey Notes).
+- Verified on Windows CI run `47791641747` (`5ba597f`, `4m59s`, 20 unit tests passed, clippy clean). Uploaded `mini-jarvis.exe` to `dev-latest`.

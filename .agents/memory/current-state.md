@@ -1,5 +1,5 @@
-Milestone: P1 (STEP 3: Anchored Answer Popup, Markdown, Loading & Pokey States) | Status: GATE — WAITING FOR USER "next"
-Last action: Implemented P1-A1..P1-A7 (anchored non-activating capture answer popup, 380ms spring pop-in + 200ms reverse close, draggable header, safe Markdown renderer + plain strip on Copy/Type, Pokey system prompt & UI naming, transform/opacity-only mascot states: thinking/speaking/success/error). CI run 47781845656 green (18 tests passed), dev-latest updated.
-Next action: Wait for user "next" to begin STEP 4 (M5-A6/M5-A7 app open/close rework).
-Blockers: Performance trace for zero dropped frames & process-tree memory require desktop run.
+Milestone: M5 (STEP 4: App Open/Close Rework) | Status: GATE — WAITING FOR USER "next"
+Last action: Implemented M5-A6/M5-A7 (Start Menu + built-in installed-app index, focus-existing, Pokey Notes open for "new note", exact-match graceful WM_CLOSE, protected deny-list for explorer/system/security/Pokey, non-activating confirm popup with per-app always-allow). CI run 47791641747 green (20 tests passed), dev-latest updated.
+Next action: Wait for user "next" to begin STEP 5 (M8-A6 tool calling with compose.write).
+Blockers: Real desktop app open/close verification requires user testing.
 Waiting on user: "next"

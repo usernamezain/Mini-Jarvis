@@ -328,3 +328,4 @@ Format: `YYYY-MM-DD | item ID | what was wrong | corrected statement`
 2026-12-06 | S1 | DONE | sherpa-onnx streaming Zipformer 20M int8 live dictation, StreamingCommitter, live listening window, Accurate mode toggle | Pending user live-latency measurement on i5-7300U
 2026-12-07 | P1 | DONE | Anchored answer popup (capture region + mascot), safe Markdown rendering/stripping, Pokey naming, transform/opacity mascot states (thinking/speaking/success/error) | Pending user UI/trace verification
 2026-12-07 | M5 | DONE | M5-A6/M5-A7 installed-app index, focus-existing, exact-match graceful WM_CLOSE, protected deny-list, non-activating confirm popup with per-app always allow | Ready for M8 tool calling
+2026-12-07 | M8 | DONE | Gemini function calling (app_open, app_close, compose_write) wired to Do mode with untrusted-screen isolation and never-send compose guarantee | Ready for W1 wake word

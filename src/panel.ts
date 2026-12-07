@@ -60,6 +60,17 @@ const stopBtn = document.getElementById("stop-btn") as HTMLButtonElement | null;
 let streaming = false;
 let messages: ChatMessage[] = [];
 let resultCard: ResultCardSnapshot | null = null;
+let popupMode: "ask" | "do" = "ask";
+
+function setPopupMode(mode: "ask" | "do"): void {
+  popupMode = mode;
+  if (input) {
+    input.placeholder =
+      mode === "do"
+        ? "Tell Pokey what to do (open/close app, write email)..."
+        : "Ask Pokey anything...";
+  }
+}
 
 function setProviderUi(provider: Provider): void {
   const idx = provider === "groq" ? 1 : 0;
@@ -403,6 +414,22 @@ form?.addEventListener("submit", (e) => {
   setStreamingUi(true);
   renderMessages();
 
+  if (popupMode === "do") {
+    void invoke<string>("execute_do_command", { command: text, voiceTriggered: false })
+      .then((resText) => {
+        setStreamingUi(false);
+        tempAssistant.text = resText;
+        renderMessages();
+      })
+      .catch((err) => {
+        setStreamingUi(false);
+        tempAssistant.error = "provider";
+        tempAssistant.error_message = String(err);
+        renderMessages();
+      });
+    return;
+  }
+
   void invoke<number>("send_chat_message", { text })
     .then((realId) => {
       tempAssistant.id = realId;
@@ -510,6 +537,10 @@ void listen<{ kind: ErrorKind; message: string }>("panel:result-error", (event) 
 
 void listen("panel:open-settings", () => {
   void invoke("open_settings");
+});
+
+void listen<"ask" | "do">("panel:mode", (event) => {
+  setPopupMode(event.payload === "do" ? "do" : "ask");
 });
 
 void rehydrate().then(() =>

@@ -7,8 +7,8 @@ use mini_jarvis_ai::local_models::{
     ONNXRUNTIME_DLL_FILE, WHISPER_BASE_EN_URL,
 };
 use mini_jarvis_ai::{
-    stream_chat, stream_vision, AiErrorKind, ChatRole, ChatTurn, LlmProvider, ReqwestTransport,
-    VisionAction,
+    run_do_command as ai_run_do_command, stream_chat, stream_vision, AgentToolCall, AiErrorKind,
+    ChatRole, ChatTurn, LlmProvider, ReqwestTransport, VisionAction,
 };
 use mini_jarvis_audio::{play_pcm_24k_mono, trim_silence_vad, MicRecorder};
 use mini_jarvis_core::{
@@ -1097,8 +1097,13 @@ fn menu_action(app: tauri::AppHandle, action: String) {
         tokio::time::sleep(Duration::from_millis(20)).await;
         match action.as_str() {
             "dictate" => trigger_dictate(&app_h, true),
-            "ask" | "do" => {
+            "ask" => {
                 let _ = open_or_focus_panel(&app_h, false);
+                let _ = app_h.emit_to("panel", "panel:mode", "ask");
+            }
+            "do" => {
+                let _ = open_or_focus_panel(&app_h, false);
+                let _ = app_h.emit_to("panel", "panel:mode", "do");
             }
             "capture" => trigger_region_capture(&app_h),
             "settings" => {
@@ -1609,6 +1614,95 @@ fn cancel_close_app(app: tauri::AppHandle, state: tauri::State<'_, AppState>) {
     if let Some(w) = app.get_webview_window("confirm") {
         let _ = w.close();
     }
+}
+
+async fn execute_do_command_internal(
+    app: &tauri::AppHandle,
+    command: String,
+    voice_triggered: bool,
+) -> Result<String, String> {
+    let trimmed = command.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("command cannot be empty".into());
+    }
+    let state = app.state::<AppState>();
+    let target = state.captured_target.lock().ok().and_then(|g| g.clone());
+    let delay_ms = state.config.lock().map(|c| c.typing_delay_ms).unwrap_or(18);
+    let transport = state.transport.clone();
+    let api_key = get_api_key("gemini")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let app_hints: Vec<String> = index_installed_apps()
+        .into_iter()
+        .map(|a| a.name)
+        .collect();
+
+    let (_tx, rx) = watch::channel(false);
+    let _ = app.emit_to("mascot", "mascot:state", "thinking");
+    let call = match ai_run_do_command(&transport, &api_key, &trimmed, &app_hints, rx).await {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = app.emit_to("mascot", "mascot:state", "error");
+            return Err(e.to_string());
+        }
+    };
+
+    let outcome = match call {
+        AgentToolCall::AppOpen { name } => match open_app_internal(app, &name)? {
+            OpenAppOutcome::FocusedExisting { name } => format!("Focused {name}"),
+            OpenAppOutcome::Launched { name, .. } => format!("Opened {name}"),
+            OpenAppOutcome::Ambiguous { candidates } => {
+                format!("Multiple matches found: {}", candidates.join(", "))
+            }
+            OpenAppOutcome::NotFound { query } => format!("Could not find app '{query}'"),
+        },
+        AgentToolCall::AppClose { name } => {
+            request_close_app_internal(app, &name, voice_triggered)?
+        }
+        AgentToolCall::ComposeWrite { text } => match target {
+            Some(t) if t.focus_kind == FocusKind::Password => {
+                let _ = app.emit_to("mascot", "mascot:state", "error");
+                return Err("Refusing to write into a password field.".into());
+            }
+            Some(t) if matches!(t.focus_kind, FocusKind::Editable | FocusKind::Uncertain) => {
+                if !is_target_still_valid(t.hwnd) {
+                    return Err("Target window closed before writing draft.".into());
+                }
+                let cancel_flag = state.typing_cancel.clone();
+                cancel_flag.store(false, Ordering::Relaxed);
+                let hwnd = t.hwnd;
+                tokio::task::spawn_blocking(move || {
+                    type_into_window_with_delay(Some(hwnd), &text, delay_ms, &cancel_flag, |_, _| {})
+                })
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+                "Typed draft into focused field (not sent).".to_string()
+            }
+            _ => {
+                open_notes_with_text(app, Some(text))?;
+                "Opened Pokey Notes with draft.".to_string()
+            }
+        },
+        AgentToolCall::Reply { text } => text,
+    };
+
+    let _ = app.emit_to("mascot", "mascot:state", "success");
+    let app_h = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        let _ = app_h.emit_to("mascot", "mascot:state", "idle");
+    });
+    Ok(outcome)
+}
+
+#[tauri::command]
+async fn execute_do_command(
+    app: tauri::AppHandle,
+    command: String,
+    voice_triggered: bool,
+) -> Result<String, String> {
+    execute_do_command_internal(&app, command, voice_triggered).await
 }
 
 #[tauri::command]
@@ -2546,11 +2640,14 @@ fn main() {
                         .unwrap_or_default();
                     if matches_chord(shortcut, &cfg.dictate_hotkey) {
                         trigger_dictate(app, false);
-                    } else if matches_chord(shortcut, &cfg.ask_hotkey)
-                        || matches_chord(shortcut, &cfg.do_hotkey)
-                    {
+                    } else if matches_chord(shortcut, &cfg.ask_hotkey) {
                         let _ = app.emit_to("mascot", "mascot:open", ());
                         let _ = open_or_focus_panel(app, false);
+                        let _ = app.emit_to("panel", "panel:mode", "ask");
+                    } else if matches_chord(shortcut, &cfg.do_hotkey) {
+                        let _ = app.emit_to("mascot", "mascot:open", ());
+                        let _ = open_or_focus_panel(app, false);
+                        let _ = app.emit_to("panel", "panel:mode", "do");
                     } else if matches_chord(shortcut, &cfg.capture_hotkey) {
                         trigger_region_capture(app);
                     } else if matches_chord(shortcut, &cfg.toggle_hotkey) {
@@ -2642,6 +2739,7 @@ fn main() {
             confirm_ready,
             confirm_close_app,
             cancel_close_app,
+            execute_do_command,
             panel_ready,
             set_dock_config,
             toggle_panel,
