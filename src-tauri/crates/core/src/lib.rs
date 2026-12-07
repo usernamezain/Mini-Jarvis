@@ -49,6 +49,7 @@ pub struct AppConfig {
     pub typing_delay_ms: u64,
     pub accurate_dictation_mode: bool,
     pub wake_word_enabled: bool,
+    pub mic_device_id: String,
     pub auto_update: bool,
     pub auto_speak_responses: bool,
     pub kokoro_voice: String,
@@ -89,6 +90,7 @@ impl Default for AppConfig {
             typing_delay_ms: 18,
             accurate_dictation_mode: false,
             wake_word_enabled: false,
+            mic_device_id: String::new(),
             auto_update: false,
             auto_speak_responses: false,
             kokoro_voice: "af_heart".to_string(),
@@ -174,6 +176,7 @@ impl AppConfig {
         self.settings_h = self.settings_h.clamp(400, 1000);
         self.notes_w = self.notes_w.clamp(360, 1200);
         self.notes_h = self.notes_h.clamp(300, 1000);
+        self.mic_device_id = self.mic_device_id.trim().to_string();
         if self.kokoro_voice.trim().is_empty() {
             self.kokoro_voice = "af_heart".to_string();
         } else {

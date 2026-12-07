@@ -209,3 +209,114 @@ void listen("listening:closing", () => {
 });
 
 void invoke<ListeningStatePayload>("listening_ready").then(applyState);
+
+// WebView2 WebRTC mic capture (nus-companion pattern: reliable AGC/NS + device choice).
+let micStream: MediaStream | null = null;
+let audioCtx: AudioContext | null = null;
+let micNode: MediaStreamAudioSourceNode | null = null;
+let procNode: ScriptProcessorNode | null = null;
+let micStopped = false;
+
+function stopWebMic(): void {
+  micStopped = true;
+  if (procNode) {
+    procNode.onaudioprocess = null;
+    procNode.disconnect();
+    procNode = null;
+  }
+  if (micNode) {
+    micNode.disconnect();
+    micNode = null;
+  }
+  if (audioCtx) {
+    void audioCtx.close().catch(() => {});
+    audioCtx = null;
+  }
+  if (micStream) {
+    micStream.getTracks().forEach((t) => t.stop());
+    micStream = null;
+  }
+}
+
+function downsampleTo16k(input: Float32Array, srcRate: number): number[] {
+  if (srcRate === 16000) {
+    return Array.from(input);
+  }
+  const ratio = srcRate / 16000;
+  const outLen = Math.round(input.length / ratio);
+  const out: number[] = new Array(outLen);
+  for (let i = 0; i < outLen; i += 1) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const s0 = input[idx] ?? 0;
+    const s1 = input[idx + 1] ?? s0;
+    out[i] = s0 + (s1 - s0) * frac;
+  }
+  return out;
+}
+
+async function startWebMic(): Promise<void> {
+  try {
+    const deviceId = await invoke<string>("get_mic_device_id").catch(() => "");
+    const audioConstraints: MediaTrackConstraints = {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      channelCount: 1,
+    };
+    if (deviceId) {
+      audioConstraints.deviceId = { exact: deviceId };
+    }
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+    } catch {
+      if (!deviceId) throw new Error("Could not open default microphone.");
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      });
+    }
+    if (micStopped) {
+      stopWebMic();
+      return;
+    }
+    audioCtx = new AudioContext();
+    if (audioCtx.state === "suspended") {
+      await audioCtx.resume();
+    }
+    micNode = audioCtx.createMediaStreamSource(micStream);
+    procNode = audioCtx.createScriptProcessor(2048, 1, 1);
+    const sink = audioCtx.createGain();
+    sink.gain.value = 0;
+    let pcmAcc: number[] = [];
+    const srcRate = audioCtx.sampleRate;
+    procNode.onaudioprocess = (ev) => {
+      if (micStopped) return;
+      const ch = ev.inputBuffer.getChannelData(0);
+      let sum = 0;
+      for (let i = 0; i < ch.length; i += 1) {
+        sum += ch[i] * ch[i];
+      }
+      const rms = Math.sqrt(sum / Math.max(1, ch.length));
+      updateWaveform(rms, false);
+      const resampled = downsampleTo16k(ch, srcRate);
+      pcmAcc.push(...resampled);
+      if (pcmAcc.length >= 1280) {
+        const batch = pcmAcc;
+        pcmAcc = [];
+        void invoke("push_dictation_pcm", { samples: batch, rms });
+      }
+    };
+    micNode.connect(procNode);
+    procNode.connect(sink);
+    sink.connect(audioCtx.destination);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const title = /NotAllowed|Permission/i.test(msg) ? "Mic blocked" : "Microphone error";
+    void invoke("dictation_mic_error", { title, message: msg });
+  }
+}
+
+window.addEventListener("beforeunload", stopWebMic);
+void listen("listening:closing", stopWebMic);
+void startWebMic();

@@ -16,6 +16,7 @@ interface SettingsState {
   typing_delay_ms: number;
   accurate_dictation_mode: boolean;
   wake_word_enabled: boolean;
+  mic_device_id: string;
   auto_update: boolean;
   auto_speak_responses: boolean;
   kokoro_voice: string;
@@ -41,6 +42,7 @@ const themeSel = document.getElementById("theme-select") as HTMLSelectElement;
 const typingSpeedSel = document.getElementById("typing-speed") as HTMLSelectElement;
 const accurateModeChk = document.getElementById("accurate-mode") as HTMLInputElement;
 const wakeWordChk = document.getElementById("wake-word") as HTMLInputElement;
+const micDeviceSel = document.getElementById("mic-device") as HTMLSelectElement;
 const autoUpdateChk = document.getElementById("auto-update") as HTMLInputElement;
 const kokoroVoiceSel = document.getElementById("kokoro-voice") as HTMLSelectElement;
 const autoSpeakChk = document.getElementById("auto-speak") as HTMLInputElement;
@@ -141,6 +143,24 @@ window.addEventListener("pointermove", (e) => {
   gearEyes.style.transform = `translate(${((dx / d) * k).toFixed(2)}px, ${((dy / d) * k).toFixed(2)}px)`;
 });
 
+async function loadMicDevices(selectedId: string): Promise<void> {
+  if (!micDeviceSel || !navigator.mediaDevices?.enumerateDevices) return;
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    const inputs = devs.filter((d) => d.kind === "audioinput" && d.deviceId !== "default" && d.deviceId !== "communications");
+    micDeviceSel.innerHTML = '<option value="">Windows Default</option>';
+    inputs.forEach((d, idx) => {
+      const opt = document.createElement("option");
+      opt.value = d.deviceId;
+      opt.textContent = d.label.replace(/^(?:Default|Communications)\s*-\s*/i, "").trim() || `Microphone ${idx + 1}`;
+      micDeviceSel.appendChild(opt);
+    });
+    micDeviceSel.value = selectedId || "";
+  } catch {
+    // ignore if enumerateDevices is blocked
+  }
+}
+
 function applyState(s: SettingsState): void {
   gemModelIn.value = s.gemini_model;
   gemBadge.textContent = s.has_gemini_key ? "Stored" : "Not set";
@@ -156,6 +176,7 @@ function applyState(s: SettingsState): void {
   typingSpeedSel.value = String(s.typing_delay_ms);
   accurateModeChk.checked = s.accurate_dictation_mode;
   wakeWordChk.checked = s.wake_word_enabled;
+  void loadMicDevices(s.mic_device_id || "");
   autoUpdateChk.checked = s.auto_update;
   kokoroVoiceSel.value = s.kokoro_voice;
   autoSpeakChk.checked = s.auto_speak_responses;
@@ -223,6 +244,7 @@ document.getElementById("save-settings-btn")?.addEventListener("click", async ()
         typing_delay_ms: Number(typingSpeedSel.value || 18),
         accurate_dictation_mode: accurateModeChk.checked,
         wake_word_enabled: wakeWordChk.checked,
+        mic_device_id: micDeviceSel?.value || "",
         auto_update: autoUpdateChk.checked,
         auto_speak_responses: autoSpeakChk.checked,
         kokoro_voice: kokoroVoiceSel.value,

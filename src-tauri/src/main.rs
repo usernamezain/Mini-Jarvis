@@ -29,7 +29,7 @@ use mini_jarvis_os_control::{
     PhysicalRect,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::http::Response;
@@ -163,6 +163,8 @@ struct AppState {
     dictation_cancel: Arc<AtomicBool>,
     dictation_stop_tx: Mutex<Option<oneshot::Sender<()>>>,
     dictation_phase: Mutex<String>,
+    dictation_pcm_buf: Arc<Mutex<Vec<f32>>>,
+    dictation_web_rms: Arc<AtomicU32>,
     notes_pending_text: Mutex<Option<String>>,
     settings_last_activity: Mutex<Instant>,
     notes_last_activity: Mutex<Instant>,
@@ -245,6 +247,7 @@ struct SettingsSnapshot {
     typing_delay_ms: u64,
     accurate_dictation_mode: bool,
     wake_word_enabled: bool,
+    mic_device_id: String,
     auto_update: bool,
     auto_speak_responses: bool,
     kokoro_voice: String,
@@ -271,6 +274,7 @@ struct SaveSettingsPayload {
     typing_delay_ms: u64,
     accurate_dictation_mode: bool,
     wake_word_enabled: bool,
+    mic_device_id: String,
     auto_update: bool,
     auto_speak_responses: bool,
     kokoro_voice: String,
@@ -882,31 +886,10 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 return;
             }
 
-            let recorder = match MicRecorder::start() {
-                Ok(r) => r,
-                Err(e) => {
-                    let _ = app_h.emit_to("mascot", "mascot:state", "error");
-                    state.dictation_active.store(false, Ordering::Relaxed);
-                    let _ = app_h.emit_to(
-                        "listening",
-                        "listening:state",
-                        ListeningStatePayload {
-                            phase: "error".to_string(),
-                            target_title: target_title.clone(),
-                            live_text: None,
-                            committed_text: None,
-                            pending_word: None,
-                            first_word_ms: None,
-                            mic_rms: None,
-                            status_hint: None,
-                            word_count: None,
-                            error_title: Some("Mic blocked".to_string()),
-                            error_message: Some(e.to_string()),
-                        },
-                    );
-                    return;
-                }
-            };
+            if let Ok(mut buf) = state.dictation_pcm_buf.lock() {
+                buf.clear();
+            }
+            state.dictation_web_rms.store(0, Ordering::Relaxed);
 
             let stream_opt = state
                 .streaming_stt_engine
@@ -914,7 +897,6 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 .ok()
                 .and_then(|g| g.as_ref().map(|e| e.create_stream()));
             let Some(stream) = stream_opt else {
-                drop(recorder);
                 if let Some(w) = app_h.get_webview_window("listening") {
                     let _ = w.close();
                 }
@@ -963,11 +945,15 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                             break;
                         }
                         tick_count = tick_count.wrapping_add(1);
-                        let mut chunk = recorder.take_new_16k_mono();
-                        let rms = recorder.live_rms();
+                        let mut chunk = state
+                            .dictation_pcm_buf
+                            .lock()
+                            .map(|mut g| std::mem::take(&mut *g))
+                            .unwrap_or_default();
+                        let rms = f32::from_bits(state.dictation_web_rms.load(Ordering::Relaxed));
                         if chunk.is_empty() {
                             empty_chunk_ticks = empty_chunk_ticks.saturating_add(1);
-                            if empty_chunk_ticks >= 16 && tick_count.is_multiple_of(4) {
+                            if empty_chunk_ticks >= 25 && tick_count.is_multiple_of(4) {
                                 let _ = app_h.emit_to(
                                     "listening",
                                     "listening:state",
@@ -979,7 +965,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                                         pending_word: None,
                                         first_word_ms,
                                         mic_rms: Some(0.0),
-                                        status_hint: Some("No mic audio — check Windows input device".to_string()),
+                                        status_hint: Some("Waiting for mic audio...".to_string()),
                                         word_count: None,
                                         error_title: None,
                                         error_message: None,
@@ -989,7 +975,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                             continue;
                         }
                         empty_chunk_ticks = 0;
-                        if rms < 0.0015 {
+                        if rms < 0.0005 {
                             quiet_ticks = quiet_ticks.saturating_add(1);
                         } else {
                             quiet_ticks = 0;
@@ -1037,8 +1023,8 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                         let text_changed = partial_text != last_partial || !delta.is_empty();
                         if text_changed || tick_count.is_multiple_of(2) {
                             last_partial = partial_text.clone();
-                            let hint = if first_word_ms.is_none() && quiet_ticks >= 35 {
-                                Some(format!("Mic quiet ({})", recorder.device_name()))
+                            let hint = if first_word_ms.is_none() && quiet_ticks >= 45 {
+                                Some("Mic quiet — check Settings > Microphone".to_string())
                             } else {
                                 Some("Listening".to_string())
                             };
@@ -1102,7 +1088,11 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 }
             }
 
-            let remaining = recorder.stop_and_take_16k_mono();
+            let remaining = state
+                .dictation_pcm_buf
+                .lock()
+                .map(|mut g| std::mem::take(&mut *g))
+                .unwrap_or_default();
             if !state.dictation_cancel.load(Ordering::Relaxed) {
                 let final_text = {
                     let guard = state.streaming_stt_engine.lock();
@@ -1461,6 +1451,54 @@ fn menu_action(app: tauri::AppHandle, action: String) {
 }
 
 #[tauri::command]
+fn push_dictation_pcm(state: tauri::State<'_, AppState>, samples: Vec<f32>, rms: f32) {
+    state
+        .dictation_web_rms
+        .store(rms.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    if !samples.is_empty()
+        && let Ok(mut buf) = state.dictation_pcm_buf.lock()
+    {
+        buf.extend_from_slice(&samples);
+    }
+}
+
+#[tauri::command]
+fn dictation_mic_error(app: tauri::AppHandle, state: tauri::State<'_, AppState>, title: String, message: String) {
+    if let Ok(mut tx_opt) = state.dictation_stop_tx.lock() {
+        let _ = tx_opt.take();
+    }
+    state.dictation_cancel.store(true, Ordering::Relaxed);
+    state.dictation_active.store(false, Ordering::Relaxed);
+    let _ = app.emit_to("mascot", "mascot:state", "error");
+    let _ = app.emit_to(
+        "listening",
+        "listening:state",
+        ListeningStatePayload {
+            phase: "error".to_string(),
+            target_title: None,
+            live_text: None,
+            committed_text: None,
+            pending_word: None,
+            first_word_ms: None,
+            mic_rms: None,
+            status_hint: None,
+            word_count: None,
+            error_title: Some(title),
+            error_message: Some(message),
+        },
+    );
+}
+
+#[tauri::command]
+fn get_mic_device_id(state: tauri::State<'_, AppState>) -> String {
+    state
+        .config
+        .lock()
+        .map(|g| g.mic_device_id.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
 fn listening_ready(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> ListeningStatePayload {
     if let Ok(g) = state.last_listening_placement.lock()
         && let Some(pl) = *g
@@ -1552,6 +1590,7 @@ fn build_settings_snapshot(cfg: &AppConfig) -> SettingsSnapshot {
         typing_delay_ms: cfg.typing_delay_ms,
         accurate_dictation_mode: cfg.accurate_dictation_mode,
         wake_word_enabled: cfg.wake_word_enabled,
+        mic_device_id: cfg.mic_device_id.clone(),
         auto_update: cfg.auto_update,
         auto_speak_responses: cfg.auto_speak_responses,
         kokoro_voice: cfg.kokoro_voice.clone(),
@@ -1624,6 +1663,7 @@ fn save_settings(
         guard.typing_delay_ms = payload.typing_delay_ms;
         guard.accurate_dictation_mode = payload.accurate_dictation_mode;
         guard.wake_word_enabled = payload.wake_word_enabled;
+        guard.mic_device_id = payload.mic_device_id;
         guard.auto_update = payload.auto_update;
         guard.auto_speak_responses = payload.auto_speak_responses;
         guard.kokoro_voice = payload.kokoro_voice;
@@ -3313,6 +3353,8 @@ fn main() {
             dictation_cancel: Arc::new(AtomicBool::new(false)),
             dictation_stop_tx: Mutex::new(None),
             dictation_phase: Mutex::new("listening".to_string()),
+            dictation_pcm_buf: Arc::new(Mutex::new(Vec::new())),
+            dictation_web_rms: Arc::new(AtomicU32::new(0)),
             notes_pending_text: Mutex::new(None),
             settings_last_activity: Mutex::new(Instant::now()),
             notes_last_activity: Mutex::new(Instant::now()),
@@ -3493,6 +3535,9 @@ fn main() {
             menu_ready,
             menu_action,
             listening_ready,
+            push_dictation_pcm,
+            dictation_mic_error,
+            get_mic_device_id,
             retry_dictation,
             undo_last_dictation,
             stop_dictation,
