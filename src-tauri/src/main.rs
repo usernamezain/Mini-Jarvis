@@ -6,7 +6,7 @@ use mini_jarvis_ai::local_models::{
     kokoro_model_path, kokoro_voice_path, list_model_packs, parakeet_model_dir,
     split_sentences_for_tts, streaming_stt_dir, whisper_model_path, KokoroTtsEngine,
     ModelPackStatus, ParakeetOfflineEngine, StreamingCommitter, StreamingSttEngine,
-    WakeWordEngine, KOKORO_MODEL_URL, KOKORO_VOICE_BASE_URL, ONNXRUNTIME_DLL_FILE,
+    WakeWordEngine, WhisperSttEngine, KOKORO_MODEL_URL, KOKORO_VOICE_BASE_URL, ONNXRUNTIME_DLL_FILE,
     PARAKEET_CTC_BASE_URL, STREAMING_DECODER_FILE, STREAMING_ENCODER_FILE, STREAMING_JOINER_FILE,
     STREAMING_STT_BASE_URL, STREAMING_TOKENS_FILE, WHISPER_BASE_EN_URL,
 };
@@ -2002,6 +2002,7 @@ async fn download_model_pack(
                 ("Kokoro-82M INT8", KOKORO_MODEL_URL.to_string(), kokoro_model_path(&mdir)),
                 ("Kokoro Voice", voice_url, kokoro_voice_path(&mdir, &voice)),
             ];
+            let total_steps = targets.len();
             for (idx, (label, url, dest)) in targets.iter().enumerate() {
                 let app_h = app.clone();
                 let lbl = (*label).to_string();
@@ -2014,7 +2015,7 @@ async fn download_model_pack(
                             downloaded,
                             total,
                             step: idx + 1,
-                            total_steps: targets.len(),
+                            total_steps,
                         },
                     );
                 })
