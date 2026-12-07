@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { applyPopupTimings } from "./timings";
 
 interface ShortcutSummary {
   dictate_hotkey: string;
@@ -39,7 +40,16 @@ document.getElementById("act-settings")?.addEventListener("click", () => {
 });
 
 const menuCard = document.getElementById("menu-card");
-requestAnimationFrame(() => menuCard?.classList.add("on"));
+void applyPopupTimings().then((t) => {
+  requestAnimationFrame(() => menuCard?.classList.add("on"));
+  if (t.menu_stay_secs > 0) {
+    setTimeout(() => {
+      closeWithExit(() => {
+        void invoke("close_menu");
+      });
+    }, t.menu_stay_secs * 1000);
+  }
+});
 
 function closeWithExit(fn: () => void): void {
   if (!menuCard) {

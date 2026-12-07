@@ -1,4 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import { applyPopupTimings } from "./timings";
+
+void applyPopupTimings();
 
 interface ConfirmCloseInfo {
   app_name: string;

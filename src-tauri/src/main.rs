@@ -253,6 +253,11 @@ struct SettingsSnapshot {
     auto_update: bool,
     auto_speak_responses: bool,
     kokoro_voice: String,
+    appear_ms: u64,
+    disappear_ms: u64,
+    result_stay_secs: f64,
+    answer_stay_secs: f64,
+    menu_stay_secs: f64,
     conflicts: Vec<String>,
 }
 
@@ -274,6 +279,11 @@ struct SaveSettingsPayload {
     auto_update: bool,
     auto_speak_responses: bool,
     kokoro_voice: String,
+    appear_ms: u64,
+    disappear_ms: u64,
+    result_stay_secs: f64,
+    answer_stay_secs: f64,
+    menu_stay_secs: f64,
 }
 
 fn apply_no_activate_window(win: &WebviewWindow) {
@@ -344,7 +354,29 @@ fn position_panel(app: &tauri::AppHandle, cfg: &AppConfig) {
     let _ = panel.set_position(PhysicalPosition::new(rect.x, rect.y));
 }
 
+const TRANSIENT_POPUP_LABELS: [&str; 6] = ["menu", "listening", "panel", "do", "confirm", "overlay"];
+
+/// v3 Frame 1 rule: at most one transient popup open at a time.
+fn close_other_transient_popups(app: &tauri::AppHandle, keep_label: &str) {
+    for lbl in TRANSIENT_POPUP_LABELS {
+        if lbl != keep_label
+            && let Some(win) = app.get_webview_window(lbl)
+        {
+            let _ = win.close();
+        }
+    }
+    #[cfg(debug_assertions)]
+    {
+        let open_count = TRANSIENT_POPUP_LABELS
+            .iter()
+            .filter(|lbl| **lbl != keep_label && app.get_webview_window(lbl).is_some())
+            .count();
+        debug_assert!(open_count == 0, "v3 invariant violated: {open_count} extra transient popups open");
+    }
+}
+
 fn open_do_window(app: &tauri::AppHandle) -> Result<(), String> {
+    close_other_transient_popups(app, "do");
     let state = app.state::<AppState>();
     let target = capture_target_now(app);
     let anchor = target
@@ -411,6 +443,7 @@ fn open_popup_anchored(
     anchor_opt: Option<PhysicalRect>,
     non_activating: bool,
 ) -> Result<(), String> {
+    close_other_transient_popups(app, "panel");
     let state = app.state::<AppState>();
     let target = capture_target_now(app);
     if let Ok(mut p) = state.panel.lock() {
@@ -491,6 +524,7 @@ fn open_or_toggle_menu(app: &tauri::AppHandle) {
         let _ = app.emit_to("mascot", "mascot:dock", ());
         return;
     }
+    close_other_transient_popups(app, "menu");
     let _ = capture_target_now(app);
     let _ = app.emit_to("mascot", "mascot:open", ());
 
@@ -633,6 +667,7 @@ fn show_notice_toast(app: &tauri::AppHandle, title: &str, msg: &str) {
 }
 
 fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
+    close_other_transient_popups(app, "listening");
     let state = app.state::<AppState>();
     if state.dictation_active.load(Ordering::Relaxed) {
         if let Ok(mut tx_opt) = state.dictation_stop_tx.lock()
@@ -1103,9 +1138,11 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                     },
                 );
                 state.dictation_active.store(false, Ordering::Relaxed);
-                tokio::time::sleep(Duration::from_millis(1600)).await;
+                let stay_ms = (cfg.result_stay_secs * 1000.0).round().max(500.0) as u64;
+                let out_ms = cfg.disappear_ms.clamp(80, 600);
+                tokio::time::sleep(Duration::from_millis(stay_ms)).await;
                 let _ = app_h.emit_to("listening", "listening:closing", ());
-                tokio::time::sleep(Duration::from_millis(180)).await;
+                tokio::time::sleep(Duration::from_millis(out_ms)).await;
                 if let Some(w) = app_h.get_webview_window("listening") {
                     let _ = w.close();
                 }
@@ -1497,6 +1534,11 @@ fn build_settings_snapshot(cfg: &AppConfig) -> SettingsSnapshot {
         auto_update: cfg.auto_update,
         auto_speak_responses: cfg.auto_speak_responses,
         kokoro_voice: cfg.kokoro_voice.clone(),
+        appear_ms: cfg.appear_ms,
+        disappear_ms: cfg.disappear_ms,
+        result_stay_secs: cfg.result_stay_secs,
+        answer_stay_secs: cfg.answer_stay_secs,
+        menu_stay_secs: cfg.menu_stay_secs,
         conflicts: shortcut_conflicts(cfg),
     }
 }
@@ -1564,6 +1606,11 @@ fn save_settings(
         guard.auto_update = payload.auto_update;
         guard.auto_speak_responses = payload.auto_speak_responses;
         guard.kokoro_voice = payload.kokoro_voice;
+        guard.appear_ms = payload.appear_ms;
+        guard.disappear_ms = payload.disappear_ms;
+        guard.result_stay_secs = payload.result_stay_secs;
+        guard.answer_stay_secs = payload.answer_stay_secs;
+        guard.menu_stay_secs = payload.menu_stay_secs;
         *guard = guard.clone().sanitized();
         guard.clone()
     };
@@ -2299,6 +2346,39 @@ async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     app.exit(0);
     Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PopupTimings {
+    appear_ms: u64,
+    disappear_ms: u64,
+    result_stay_secs: f64,
+    answer_stay_secs: f64,
+    menu_stay_secs: f64,
+}
+
+#[tauri::command]
+fn get_popup_timings(state: tauri::State<'_, AppState>) -> PopupTimings {
+    let cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+    PopupTimings {
+        appear_ms: cfg.appear_ms,
+        disappear_ms: cfg.disappear_ms,
+        result_stay_secs: cfg.result_stay_secs,
+        answer_stay_secs: cfg.answer_stay_secs,
+        menu_stay_secs: cfg.menu_stay_secs,
+    }
+}
+
+#[tauri::command]
+fn debug_list_windows(app: tauri::AppHandle) -> Vec<String> {
+    app.webview_windows()
+        .into_iter()
+        .map(|(lbl, w)| {
+            let vis = w.is_visible().unwrap_or(false);
+            let pos = w.outer_position().map(|p| format!("{},{}", p.x, p.y)).unwrap_or_default();
+            format!("{lbl} visible={vis} pos=({pos})")
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -3245,13 +3325,27 @@ fn main() {
                     if matches_chord(shortcut, &cfg.dictate_hotkey) {
                         trigger_dictate(app, false);
                     } else if matches_chord(shortcut, &cfg.ask_hotkey) {
-                        let _ = app.emit_to("mascot", "mascot:open", ());
-                        let _ = open_or_focus_panel(app, false);
-                        let _ = app.emit_to("panel", "panel:mode", "ask");
+                        if let Some(p) = app.get_webview_window("panel") {
+                            let _ = p.close();
+                            let _ = app.emit_to("mascot", "mascot:dock", ());
+                        } else {
+                            let _ = app.emit_to("mascot", "mascot:open", ());
+                            let _ = open_or_focus_panel(app, false);
+                            let _ = app.emit_to("panel", "panel:mode", "ask");
+                        }
                     } else if matches_chord(shortcut, &cfg.do_hotkey) {
-                        let _ = open_do_window(app);
+                        if let Some(d) = app.get_webview_window("do") {
+                            let _ = d.close();
+                            let _ = app.emit_to("mascot", "mascot:dock", ());
+                        } else {
+                            let _ = open_do_window(app);
+                        }
                     } else if matches_chord(shortcut, &cfg.capture_hotkey) {
-                        trigger_region_capture(app);
+                        if let Some(ov) = app.get_webview_window("overlay") {
+                            let _ = ov.close();
+                        } else {
+                            trigger_region_capture(app);
+                        }
                     } else if matches_chord(shortcut, &cfg.toggle_hotkey) {
                         open_or_toggle_menu(app);
                     } else if matches_chord(shortcut, "Escape") {
@@ -3349,6 +3443,8 @@ fn main() {
             execute_do_command,
             panel_ready,
             do_ready,
+            get_popup_timings,
+            debug_list_windows,
             check_for_update,
             install_update,
             set_dock_config,

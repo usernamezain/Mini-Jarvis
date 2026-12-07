@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { applyPopupTimings } from "./timings";
+
+void applyPopupTimings();
 
 type Provider = "gemini" | "groq";
 type ErrorKind =

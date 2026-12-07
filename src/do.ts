@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { applyPopupTimings } from "./timings";
+
+void applyPopupTimings();
 
 const card = document.getElementById("do-card") as HTMLElement | null;
 const mk = document.getElementById("do-mk") as HTMLElement | null;

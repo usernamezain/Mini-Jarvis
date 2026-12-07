@@ -52,6 +52,11 @@ pub struct AppConfig {
     pub auto_update: bool,
     pub auto_speak_responses: bool,
     pub kokoro_voice: String,
+    pub appear_ms: u64,
+    pub disappear_ms: u64,
+    pub result_stay_secs: f64,
+    pub answer_stay_secs: f64,
+    pub menu_stay_secs: f64,
     pub panel_idle_destroy_secs: u64,
     pub model_idle_unload_secs: u64,
 }
@@ -79,6 +84,11 @@ impl Default for AppConfig {
             auto_update: false,
             auto_speak_responses: false,
             kokoro_voice: "af_heart".to_string(),
+            appear_ms: 450,
+            disappear_ms: 180,
+            result_stay_secs: 1.7,
+            answer_stay_secs: 0.0,
+            menu_stay_secs: 5.0,
             panel_idle_destroy_secs: 60,
             model_idle_unload_secs: 120,
         }
@@ -126,6 +136,20 @@ impl AppConfig {
             self.theme = "dark".to_string();
         }
         self.typing_delay_ms = self.typing_delay_ms.min(100);
+        self.appear_ms = self.appear_ms.clamp(150, 900);
+        self.disappear_ms = self.disappear_ms.clamp(80, 600);
+        if !self.result_stay_secs.is_finite() {
+            self.result_stay_secs = 1.7;
+        }
+        self.result_stay_secs = self.result_stay_secs.clamp(0.5, 10.0);
+        if !self.answer_stay_secs.is_finite() {
+            self.answer_stay_secs = 0.0;
+        }
+        self.answer_stay_secs = self.answer_stay_secs.clamp(0.0, 30.0);
+        if !self.menu_stay_secs.is_finite() {
+            self.menu_stay_secs = 5.0;
+        }
+        self.menu_stay_secs = self.menu_stay_secs.clamp(0.0, 10.0);
         if self.kokoro_voice.trim().is_empty() {
             self.kokoro_voice = "af_heart".to_string();
         } else {

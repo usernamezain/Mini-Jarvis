@@ -258,6 +258,158 @@ select:focus {
   color: var(--mu);
 }
 
+/* v3 Pokey-eyes gear icon + timing sliders + preview */
+.gi {
+  --g: 32px;
+  width: var(--g);
+  height: var(--g);
+  padding: 0;
+  border: 1px solid var(--ln);
+  background: var(--s2);
+  border-radius: 10px;
+  color: var(--tx);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex: none;
+  transition: transform 0.3s var(--sp), border-color 0.2s;
+}
+
+.gi svg {
+  width: 78%;
+  height: 78%;
+  overflow: visible;
+}
+
+.gi .gg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition: transform 0.6s var(--sp);
+}
+
+.gi .ge {
+  fill: var(--ac);
+  transition: transform 0.15s var(--ez);
+}
+
+.gi .ge rect {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: gi-bl 4s infinite;
+  transition: transform 0.2s;
+}
+
+.gi:hover {
+  border-color: var(--ac);
+}
+
+.gi:hover .gg {
+  transform: rotate(60deg);
+}
+
+.gi:active {
+  transform: scale(0.92);
+}
+
+.gi:active .ge rect {
+  animation: none;
+  transform: scaleY(0.3);
+}
+
+.gi.sv {
+  animation: gi-pop 0.6s var(--sp);
+  border-color: var(--ok);
+}
+
+.gi.sv .ge {
+  fill: var(--ok);
+}
+
+.gi.sv .ge rect {
+  animation: none;
+  transform: scaleY(0.35);
+}
+
+@keyframes gi-bl {
+  0%, 94%, 100% { transform: scaleY(1); }
+  97% { transform: scaleY(0.1); }
+}
+
+@keyframes gi-pop {
+  0% { transform: scale(0.7); }
+  60% { transform: scale(1.14); }
+}
+
+.sl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 4px 0;
+  font-size: 12px;
+}
+
+.sl span {
+  color: var(--tx);
+}
+
+.sl b {
+  font-weight: 600;
+  color: var(--ac2);
+}
+
+.sl input[type="range"] {
+  grid-column: 1 / 3;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--ac);
+}
+
+.pvs {
+  position: relative;
+  height: 84px;
+  border-radius: 12px;
+  background: #0d0d11;
+  border: 1px solid var(--ln);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  padding: 12px;
+}
+
+.pvs-pop {
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: #1b1b22f2;
+  border: 1px solid #34343f;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  transform: scale(0.9) translateY(8px);
+  transition: opacity calc(var(--in, 450ms) * 0.5) var(--ez), transform var(--in, 450ms) var(--sp);
+}
+
+.pvs-pop.on {
+  opacity: 1;
+  transform: none;
+}
+
+.pvs-pop.out {
+  opacity: 0;
+  transform: scale(0.9) translateY(8px);
+  transition: opacity var(--out, 180ms) ease-in, transform var(--out, 180ms) ease-in;
+}
+
+.timing-sum {
+  font-size: 11.5px;
+  color: var(--mu);
+}
+
 .btn-primary,
 .btn-secondary {
   border-radius: var(--rs);

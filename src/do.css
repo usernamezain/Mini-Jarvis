@@ -120,7 +120,7 @@ body {
 }
 
 .mk {
-  --s: 28px;
+  --s: 22px;
   width: var(--s);
   height: var(--s);
   border-radius: calc(var(--s) * 0.27);

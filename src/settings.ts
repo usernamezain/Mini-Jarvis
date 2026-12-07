@@ -19,6 +19,11 @@ interface SettingsState {
   auto_update: boolean;
   auto_speak_responses: boolean;
   kokoro_voice: string;
+  appear_ms: number;
+  disappear_ms: number;
+  result_stay_secs: number;
+  answer_stay_secs: number;
+  menu_stay_secs: number;
   conflicts: string[];
 }
 
@@ -44,6 +49,97 @@ const keysStatus = document.getElementById("keys-status") as HTMLSpanElement;
 const modelsStatus = document.getElementById("models-status") as HTMLSpanElement;
 const updateStatus = document.getElementById("update-status") as HTMLSpanElement;
 const saveStatus = document.getElementById("save-status") as HTMLSpanElement;
+const settingsGear = document.getElementById("settings-gear") as HTMLButtonElement | null;
+const gearEyes = document.getElementById("gear-eyes") as SVGGElement | null;
+const timingSlidersEl = document.getElementById("timing-sliders") as HTMLDivElement | null;
+const timingPreviewEl = document.getElementById("timing-preview") as HTMLDivElement | null;
+const timingSumEl = document.getElementById("timing-sum") as HTMLParagraphElement | null;
+
+interface TimingState {
+  in: number;
+  out: number;
+  hd: number;
+  ha: number;
+  hm: number;
+}
+
+const DEFAULT_TIMINGS: TimingState = { in: 450, out: 180, hd: 1.7, ha: 0, hm: 5 };
+let timings: TimingState = { ...DEFAULT_TIMINGS };
+let prevTimer: number | null = null;
+
+const SLIDER_SPECS: Array<[keyof TimingState, string, number, number, number, string | null]> = [
+  ["in", "Appear animation", 150, 900, 10, null],
+  ["out", "Disappear animation", 80, 600, 10, null],
+  ["hd", "Dictation and command result stays", 0.5, 10, 0.1, null],
+  ["ha", "Answer popup stays", 0, 30, 1, "Until I close it"],
+  ["hm", "Menu closes after", 0, 10, 1, "Never"],
+];
+
+function fmtTiming(k: keyof TimingState, v: number, zeroLbl: string | null): string {
+  if (v === 0 && zeroLbl) return zeroLbl;
+  return k === "in" || k === "out" ? `${v} ms` : `${v} s`;
+}
+
+function applyTimingVars(): void {
+  document.documentElement.style.setProperty("--in", `${timings.in}ms`);
+  document.documentElement.style.setProperty("--out", `${timings.out}ms`);
+  if (timingSumEl) {
+    timingSumEl.textContent = `Appears in ${timings.in} ms, leaves in ${timings.out} ms, results hide after ${timings.hd} s`;
+  }
+}
+
+function buildTimingSliders(): void {
+  if (!timingSlidersEl) return;
+  timingSlidersEl.innerHTML = SLIDER_SPECS.map(
+    ([k, label, min, max, step, zeroLbl]) =>
+      `<label class="sl"><span>${label}</span><b id="tv_${k}">${fmtTiming(k, timings[k], zeroLbl)}</b><input type="range" min="${min}" max="${max}" step="${step}" value="${timings[k]}" data-t="${k}"></label>`
+  ).join("");
+}
+
+function replayTimingPreview(): void {
+  if (!timingPreviewEl) return;
+  if (prevTimer !== null) clearTimeout(prevTimer);
+  timingPreviewEl.innerHTML =
+    '<div class="pvs-pop" id="pvs-pop"><span style="width:18px;height:18px;border-radius:5px;background:var(--ok);display:inline-block"></span><b>Typed 14 words</b><em style="color:var(--mu);font-style:normal;font-size:12px">Gmail</em></div>';
+  const pop = document.getElementById("pvs-pop");
+  if (!pop) return;
+  void pop.offsetWidth;
+  pop.classList.add("on");
+  prevTimer = window.setTimeout(() => {
+    pop.classList.remove("on");
+    pop.classList.add("out");
+  }, timings.in + timings.hd * 1000);
+}
+
+timingSlidersEl?.addEventListener("input", (e) => {
+  const inp = e.target as HTMLInputElement | null;
+  const k = inp?.dataset.t as keyof TimingState | undefined;
+  if (!k || !inp) return;
+  timings[k] = Number(inp.value);
+  const spec = SLIDER_SPECS.find((x) => x[0] === k);
+  const lbl = document.getElementById(`tv_${k}`);
+  if (lbl) lbl.textContent = fmtTiming(k, timings[k], spec ? spec[5] : null);
+  applyTimingVars();
+});
+
+timingSlidersEl?.addEventListener("change", replayTimingPreview);
+document.getElementById("replay-preview-btn")?.addEventListener("click", replayTimingPreview);
+document.getElementById("reset-timings-btn")?.addEventListener("click", () => {
+  timings = { ...DEFAULT_TIMINGS };
+  buildTimingSliders();
+  applyTimingVars();
+  replayTimingPreview();
+});
+
+window.addEventListener("pointermove", (e) => {
+  if (!settingsGear || !gearEyes) return;
+  const r = settingsGear.getBoundingClientRect();
+  const dx = e.clientX - (r.left + r.width / 2);
+  const dy = e.clientY - (r.top + r.height / 2);
+  const d = Math.hypot(dx, dy) || 1;
+  const k = Math.min(1, d / 160) * 1.6;
+  gearEyes.style.transform = `translate(${((dx / d) * k).toFixed(2)}px, ${((dy / d) * k).toFixed(2)}px)`;
+});
 
 function applyState(s: SettingsState): void {
   gemModelIn.value = s.gemini_model;
@@ -63,6 +159,16 @@ function applyState(s: SettingsState): void {
   autoUpdateChk.checked = s.auto_update;
   kokoroVoiceSel.value = s.kokoro_voice;
   autoSpeakChk.checked = s.auto_speak_responses;
+  timings = {
+    in: s.appear_ms ?? 450,
+    out: s.disappear_ms ?? 180,
+    hd: s.result_stay_secs ?? 1.7,
+    ha: s.answer_stay_secs ?? 0,
+    hm: s.menu_stay_secs ?? 5,
+  };
+  buildTimingSliders();
+  applyTimingVars();
+  replayTimingPreview();
   if (s.conflicts.length > 0) {
     conflictBanner.textContent = `Shortcut conflict: ${s.conflicts.join("; ")}`;
     conflictBanner.classList.remove("hidden");
@@ -120,9 +226,16 @@ document.getElementById("save-settings-btn")?.addEventListener("click", async ()
         auto_update: autoUpdateChk.checked,
         auto_speak_responses: autoSpeakChk.checked,
         kokoro_voice: kokoroVoiceSel.value,
+        appear_ms: timings.in,
+        disappear_ms: timings.out,
+        result_stay_secs: timings.hd,
+        answer_stay_secs: timings.ha,
+        menu_stay_secs: timings.hm,
       },
     });
     applyState(updated);
+    settingsGear?.classList.add("sv");
+    setTimeout(() => settingsGear?.classList.remove("sv"), 1500);
     saveStatus.textContent = updated.conflicts.length > 0 ? "Saved with shortcut conflict" : "Settings saved";
     saveStatus.className = updated.conflicts.length > 0 ? "status-msg err" : "status-msg ok";
   } catch (err) {
