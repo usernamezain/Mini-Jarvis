@@ -2,12 +2,13 @@
 
 use mini_jarvis_ai::local_models::{
     delete_model_pack, download_file_if_missing, download_file_with_progress, ensure_kws_models,
-    ensure_onnxruntime_dll, ensure_streaming_stt_models, fetch_github_release_asset,
-    kokoro_model_path, kokoro_voice_path, list_model_packs, parakeet_model_dir,
-    split_sentences_for_tts, streaming_stt_dir, whisper_model_path, KokoroTtsEngine,
-    ModelPackStatus, ParakeetOfflineEngine, StreamingCommitter, StreamingSttEngine,
-    WakeWordEngine, WhisperSttEngine, KOKORO_MODEL_URL, KOKORO_VOICE_BASE_URL, ONNXRUNTIME_DLL_FILE,
-    PARAKEET_CTC_BASE_URL, STREAMING_DECODER_FILE, STREAMING_ENCODER_FILE, STREAMING_JOINER_FILE,
+    ensure_kws_models_with_progress, ensure_onnxruntime_dll,
+    ensure_parakeet_models_with_progress, ensure_streaming_stt_models, fetch_github_release_asset,
+    kokoro_model_path, kokoro_voice_path, list_model_packs, parakeet_is_installed,
+    split_sentences_for_tts, streaming_stt_dir, whisper_model_path,
+    KokoroTtsEngine, ModelPackStatus, ParakeetOfflineEngine, StreamingCommitter,
+    StreamingSttEngine, WakeWordEngine, WhisperSttEngine, KOKORO_MODEL_URL, KOKORO_VOICE_BASE_URL,
+    ONNXRUNTIME_DLL_FILE, STREAMING_DECODER_FILE, STREAMING_ENCODER_FILE, STREAMING_JOINER_FILE,
     STREAMING_STT_BASE_URL, STREAMING_TOKENS_FILE, WHISPER_BASE_EN_URL,
 };
 use mini_jarvis_ai::{
@@ -814,7 +815,8 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
 
         let target_title = target.as_ref().map(|t| t.title.clone());
 
-        if !cfg.accurate_dictation_mode {
+        let use_parakeet = cfg.accurate_dictation_mode && parakeet_is_installed(&models_dir());
+        if !use_parakeet {
             let _ = app_h.emit_to(
                 "listening",
                 "listening:state",
@@ -1215,7 +1217,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 pending_word: None,
                 first_word_ms: None,
                 mic_rms: Some(0.0),
-                status_hint: Some("Transcribing with Parakeet 1.1B...".to_string()),
+                status_hint: Some("Transcribing with Parakeet TDT v3...".to_string()),
                 word_count: None,
                 error_title: None,
                 error_message: None,
@@ -1226,9 +1228,9 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
         let transcript = if trimmed_pcm.is_empty() {
             String::new()
         } else {
-            let pdir = parakeet_model_dir(&models_dir());
-            if !pdir.join("model.int8.onnx").is_file() || !pdir.join("tokens.txt").is_file() {
-                if let Err(e) = download_file_if_missing(&format!("{PARAKEET_CTC_BASE_URL}/model.int8.onnx"), &pdir.join("model.int8.onnx")).await {
+            let pdir = match ensure_parakeet_models_with_progress(&models_dir(), |_, _| {}).await {
+                Ok(d) => d,
+                Err(e) => {
                     if let Some(w) = app_h.get_webview_window("listening") {
                         let _ = w.close();
                     }
@@ -1237,16 +1239,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                     show_notice_toast(&app_h, "Parakeet download failed", &e.to_string());
                     return;
                 }
-                if let Err(e) = download_file_if_missing(&format!("{PARAKEET_CTC_BASE_URL}/tokens.txt"), &pdir.join("tokens.txt")).await {
-                    if let Some(w) = app_h.get_webview_window("listening") {
-                        let _ = w.close();
-                    }
-                    let _ = app_h.emit_to("mascot", "mascot:listening", false);
-                    state.dictation_active.store(false, Ordering::Relaxed);
-                    show_notice_toast(&app_h, "Parakeet tokens failed", &e.to_string());
-                    return;
-                }
-            }
+            };
             let parakeet_arc = state.parakeet_engine.clone();
             let stt_res = tokio::task::spawn_blocking(move || -> Result<String, String> {
                 let mut guard = parakeet_arc
@@ -1970,28 +1963,22 @@ async fn download_model_pack(
             }
         }
         "parakeet" => {
-            let pdir = parakeet_model_dir(&mdir);
-            let files = ["model.int8.onnx", "tokens.txt"];
-            for (idx, file) in files.iter().enumerate() {
-                let app_h = app.clone();
-                let lbl = format!("Parakeet 1.1B ({file})");
-                let url = format!("{PARAKEET_CTC_BASE_URL}/{file}");
-                download_file_with_progress(&url, &pdir.join(file), move |downloaded, total| {
-                    let _ = app_h.emit_to(
-                        "settings",
-                        "models:download-progress",
-                        ModelDownloadProgress {
-                            label: lbl.clone(),
-                            downloaded,
-                            total,
-                            step: idx + 1,
-                            total_steps: files.len(),
-                        },
-                    );
-                })
-                .await
-                .map_err(|e| e.to_string())?;
-            }
+            let app_h = app.clone();
+            ensure_parakeet_models_with_progress(&mdir, move |downloaded, total| {
+                let _ = app_h.emit_to(
+                    "settings",
+                    "models:download-progress",
+                    ModelDownloadProgress {
+                        label: "Parakeet TDT 0.6B v3".to_string(),
+                        downloaded,
+                        total,
+                        step: 1,
+                        total_steps: 1,
+                    },
+                );
+            })
+            .await
+            .map_err(|e| e.to_string())?;
         }
         "kokoro" => {
             ensure_onnxruntime_dll(&mdir)
@@ -2024,9 +2011,22 @@ async fn download_model_pack(
             }
         }
         "kws" => {
-            ensure_kws_models(&mdir)
-                .await
-                .map_err(|e| e.to_string())?;
+            let app_h = app.clone();
+            ensure_kws_models_with_progress(&mdir, move |downloaded, total| {
+                let _ = app_h.emit_to(
+                    "settings",
+                    "models:download-progress",
+                    ModelDownloadProgress {
+                        label: "Wake Word (KWS 3.3M)".to_string(),
+                        downloaded,
+                        total,
+                        step: 1,
+                        total_steps: 1,
+                    },
+                );
+            })
+            .await
+            .map_err(|e| e.to_string())?;
         }
         other => return Err(format!("Unknown model pack: {other}")),
     }

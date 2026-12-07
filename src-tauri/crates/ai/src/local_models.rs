@@ -68,9 +68,9 @@ pub const KOKORO_MODEL_FILE: &str = "kokoro-v1.0.int8.onnx";
 pub const ONNXRUNTIME_DLL_FILE: &str = "onnxruntime.dll";
 pub const ONNXRUNTIME_NUPKG_URL: &str =
     "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg";
-pub const PARAKEET_DIR_NAME: &str = "parakeet-ctc-1.1b";
-pub const PARAKEET_CTC_BASE_URL: &str =
-    "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-ctc-1.1b-en-int8/resolve/main";
+pub const PARAKEET_DIR_NAME: &str = "parakeet-tdt-0.6b-v3";
+pub const PARAKEET_TAR_URL: &str =
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2";
 
 pub const WHISPER_BASE_EN_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin";
@@ -85,8 +85,8 @@ pub const STREAMING_DECODER_FILE: &str = "decoder-epoch-99-avg-1.onnx";
 pub const STREAMING_JOINER_FILE: &str = "joiner-epoch-99-avg-1.int8.onnx";
 pub const STREAMING_TOKENS_FILE: &str = "tokens.txt";
 pub const KWS_DIR_NAME: &str = "kws-gigaspeech-3.3m";
-pub const KWS_BASE_URL: &str =
-    "https://huggingface.co/csukuangfj/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/resolve/main";
+pub const KWS_TAR_URL: &str =
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2";
 
 pub fn kws_model_dir(models_dir: &Path) -> PathBuf {
     models_dir.join(KWS_DIR_NAME)
@@ -170,7 +170,12 @@ pub fn list_model_packs(models_dir: &Path, voice: &str) -> Vec<ModelPackStatus> 
         s_dir.join(STREAMING_TOKENS_FILE),
     ]);
     let p_dir = parakeet_model_dir(models_dir);
-    let (p_ok, p_mb) = dir_or_files_size(&[p_dir.join("model.int8.onnx"), p_dir.join("tokens.txt")]);
+    let (p_ok, p_mb) = dir_or_files_size(&[
+        p_dir.join("encoder.int8.onnx"),
+        p_dir.join("decoder.int8.onnx"),
+        p_dir.join("joiner.int8.onnx"),
+        p_dir.join("tokens.txt"),
+    ]);
     let (k_ok, k_mb) = dir_or_files_size(&[
         kokoro_model_path(models_dir),
         kokoro_voice_path(models_dir, voice),
@@ -193,8 +198,8 @@ pub fn list_model_packs(models_dir: &Path, voice: &str) -> Vec<ModelPackStatus> 
         },
         ModelPackStatus {
             id: "parakeet".into(),
-            name: "Accurate Offline (Parakeet CTC 1.1B)".into(),
-            description: "High-accuracy offline English STT via sherpa-onnx (~1.1 GB)".into(),
+            name: "Accurate Offline (Parakeet TDT 0.6B v3)".into(),
+            description: "High-accuracy offline English STT via sherpa-onnx (~465 MB)".into(),
             installed: p_ok,
             size_mb: p_mb,
         },
@@ -251,20 +256,118 @@ pub fn delete_model_pack(models_dir: &Path, id: &str, voice: &str) -> Result<(),
     Ok(())
 }
 
-/// Downloads the lightweight `kws-gigaspeech-3.3m` wake-word model if missing (`W1`).
-pub async fn ensure_kws_models(models_dir: &Path) -> Result<PathBuf, AiError> {
-    let dir = kws_model_dir(models_dir);
-    let files = [
-        ("encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx", "encoder.onnx"),
-        ("decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx", "decoder.onnx"),
-        ("joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx", "joiner.onnx"),
-        ("tokens.txt", "tokens.txt"),
-    ];
-    for (remote, local) in files {
-        let url = format!("{KWS_BASE_URL}/{remote}");
-        download_file_if_missing(&url, &dir.join(local)).await?;
+/// Downloads and extracts a `.tar.bz2` model archive into `dest_dir`, mapping archive file names via `map_name`.
+async fn download_and_extract_tar_bz2<F>(
+    url: &str,
+    dest_dir: &Path,
+    map_name: fn(&str) -> Option<&'static str>,
+    on_progress: F,
+) -> Result<(), AiError>
+where
+    F: FnMut(u64, Option<u64>),
+{
+    std::fs::create_dir_all(dest_dir).map_err(|e| AiError::Provider(e.to_string()))?;
+    let archive_path = dest_dir.join("archive.tar.bz2");
+    let _ = std::fs::remove_file(&archive_path);
+    download_file_with_progress(url, &archive_path, on_progress).await?;
+
+    let arch_clone = archive_path.clone();
+    let dir_clone = dest_dir.to_path_buf();
+    let extract_res = tokio::task::spawn_blocking(move || -> Result<(), AiError> {
+        let file = std::fs::File::open(&arch_clone).map_err(|e| AiError::Provider(e.to_string()))?;
+        let bz = bzip2_rs::DecoderReader::new(std::io::BufReader::new(file));
+        let mut archive = tar::Archive::new(bz);
+        let entries = archive.entries().map_err(|e| AiError::Provider(e.to_string()))?;
+        for entry_res in entries {
+            let mut entry = entry_res.map_err(|e| AiError::Provider(e.to_string()))?;
+            if !entry.header().entry_type().is_file() {
+                continue;
+            }
+            let path = entry.path().map_err(|e| AiError::Provider(e.to_string()))?;
+            let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if let Some(target_name) = map_name(fname) {
+                let out_path = dir_clone.join(target_name);
+                let mut out_file =
+                    std::fs::File::create(&out_path).map_err(|e| AiError::Provider(e.to_string()))?;
+                std::io::copy(&mut entry, &mut out_file)
+                    .map_err(|e| AiError::Provider(e.to_string()))?;
+            }
+        }
+        let _ = std::fs::remove_file(&arch_clone);
+        Ok(())
+    })
+    .await
+    .map_err(|e| AiError::Provider(e.to_string()))?;
+    extract_res
+}
+
+fn map_kws_entry(fname: &str) -> Option<&'static str> {
+    if fname == "tokens.txt" {
+        Some("tokens.txt")
+    } else if fname.starts_with("encoder") && fname.ends_with(".int8.onnx") {
+        Some("encoder.onnx")
+    } else if fname.starts_with("decoder") && fname.ends_with(".int8.onnx") {
+        Some("decoder.onnx")
+    } else if fname.starts_with("joiner") && fname.ends_with(".int8.onnx") {
+        Some("joiner.onnx")
+    } else {
+        None
+    }
+}
+
+fn map_parakeet_entry(fname: &str) -> Option<&'static str> {
+    match fname {
+        "encoder.int8.onnx" => Some("encoder.int8.onnx"),
+        "decoder.int8.onnx" => Some("decoder.int8.onnx"),
+        "joiner.int8.onnx" => Some("joiner.int8.onnx"),
+        "tokens.txt" => Some("tokens.txt"),
+        _ => None,
+    }
+}
+
+pub fn parakeet_is_installed(models_dir: &Path) -> bool {
+    let d = parakeet_model_dir(models_dir);
+    ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"]
+        .iter()
+        .all(|f| d.join(f).is_file())
+}
+
+pub async fn ensure_parakeet_models_with_progress<F>(
+    models_dir: &Path,
+    on_progress: F,
+) -> Result<PathBuf, AiError>
+where
+    F: FnMut(u64, Option<u64>),
+{
+    let dir = parakeet_model_dir(models_dir);
+    if !parakeet_is_installed(models_dir) {
+        download_and_extract_tar_bz2(PARAKEET_TAR_URL, &dir, map_parakeet_entry, on_progress).await?;
     }
     Ok(dir)
+}
+
+/// Downloads the lightweight `kws-gigaspeech-3.3m` wake-word model if missing (`W1`).
+pub async fn ensure_kws_models_with_progress<F>(
+    models_dir: &Path,
+    on_progress: F,
+) -> Result<PathBuf, AiError>
+where
+    F: FnMut(u64, Option<u64>),
+{
+    let dir = kws_model_dir(models_dir);
+    let ready = ["encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"]
+        .iter()
+        .all(|f| dir.join(f).is_file());
+    if !ready {
+        download_and_extract_tar_bz2(KWS_TAR_URL, &dir, map_kws_entry, on_progress).await?;
+    }
+    Ok(dir)
+}
+
+pub async fn ensure_kws_models(models_dir: &Path) -> Result<PathBuf, AiError> {
+    ensure_kws_models_with_progress(models_dir, |_, _| {}).await
 }
 
 /// Greedily encodes a wake phrase into space-separated BPE tokens using `tokens.txt` (`W1`).
@@ -379,7 +482,8 @@ where
     }
     let part = dest.with_extension("part");
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(300))
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .read_timeout(std::time::Duration::from_secs(120))
         .build()
         .map_err(|e| AiError::Provider(e.to_string()))?;
     let resp = client.get(url).send().await.map_err(|e| {
@@ -833,12 +937,14 @@ impl ParakeetOfflineEngine {
     pub fn load(model_dir: &Path) -> Result<Self, AiError> {
         #[cfg(feature = "streaming-stt")]
         {
-            let model = model_dir.join("model.int8.onnx");
+            let encoder = model_dir.join("encoder.int8.onnx");
+            let decoder = model_dir.join("decoder.int8.onnx");
+            let joiner = model_dir.join("joiner.int8.onnx");
             let tokens = model_dir.join("tokens.txt");
-            for p in [&model, &tokens] {
+            for p in [&encoder, &decoder, &joiner, &tokens] {
                 if !p.is_file() {
                     return Err(AiError::Provider(format!(
-                        "Parakeet CTC file missing: {}",
+                        "Parakeet model file missing: {}",
                         p.display()
                     )));
                 }
@@ -846,9 +952,11 @@ impl ParakeetOfflineEngine {
             let mut config = sherpa_onnx::OfflineRecognizerConfig::default();
             config.feat_config.sample_rate = 16_000;
             config.feat_config.feature_dim = 80;
-            config.model_config.nemo_ctc.model = Some(model.to_string_lossy().into_owned());
+            config.model_config.transducer.encoder = Some(encoder.to_string_lossy().into_owned());
+            config.model_config.transducer.decoder = Some(decoder.to_string_lossy().into_owned());
+            config.model_config.transducer.joiner = Some(joiner.to_string_lossy().into_owned());
             config.model_config.tokens = Some(tokens.to_string_lossy().into_owned());
-            config.model_config.model_type = Some("nemo_ctc".to_string());
+            config.model_config.model_type = Some("nemo_transducer".to_string());
             config.model_config.num_threads = 2;
             config.model_config.provider = Some("cpu".to_string());
             config.model_config.debug = false;
