@@ -114,7 +114,7 @@
         </label>
         <label class="row-actions" style="cursor:pointer;">
           <input id="accurate-mode" type="checkbox" style="width:auto;" />
-          <span style="font-size:12px;">Accurate mode (Whisper after stop instead of live typing)</span>
+          <span style="font-size:12px;">Accurate mode (Parakeet 1.1B offline after stop)</span>
         </label>
         <label class="field">
           <span>Microphone</span>
@@ -131,9 +131,10 @@
           <span style="font-size:12px;">Auto-speak Ask/Do answers with Kokoro-82M</span>
         </label>
         <div class="row-actions">
-          <button class="btn-secondary" id="download-models-btn" type="button">Download Local Models</button>
+          <button class="btn-secondary" id="download-models-btn" type="button">Download All</button>
           <span class="status-msg" id="models-status"></span>
         </div>
+        <div id="model-packs" class="model-packs"></div>
         <div class="dl-progress" id="dl-progress" hidden>
           <div class="dl-track"><div class="dl-fill" id="dl-fill"></div></div>
           <span class="dl-label" id="dl-label">Preparing...</span>

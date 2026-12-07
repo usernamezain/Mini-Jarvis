@@ -66,6 +66,11 @@ pub async fn fetch_github_release_asset(
 pub const WHISPER_MODEL_FILE: &str = "ggml-base.en.bin";
 pub const KOKORO_MODEL_FILE: &str = "kokoro-v1.0.int8.onnx";
 pub const ONNXRUNTIME_DLL_FILE: &str = "onnxruntime.dll";
+pub const ONNXRUNTIME_NUPKG_URL: &str =
+    "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg";
+pub const PARAKEET_DIR_NAME: &str = "parakeet-ctc-1.1b";
+pub const PARAKEET_CTC_BASE_URL: &str =
+    "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-ctc-1.1b-en-int8/resolve/main";
 
 pub const WHISPER_BASE_EN_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin";
@@ -85,6 +90,165 @@ pub const KWS_BASE_URL: &str =
 
 pub fn kws_model_dir(models_dir: &Path) -> PathBuf {
     models_dir.join(KWS_DIR_NAME)
+}
+
+pub fn parakeet_model_dir(models_dir: &Path) -> PathBuf {
+    models_dir.join(PARAKEET_DIR_NAME)
+}
+
+/// Downloads and extracts `onnxruntime.dll` (Microsoft.ML.OnnxRuntime 1.32.0 win-x64) if missing.
+pub async fn ensure_onnxruntime_dll(models_dir: &Path) -> Result<PathBuf, AiError> {
+    let dll = models_dir.join(ONNXRUNTIME_DLL_FILE);
+    if dll.is_file() {
+        return Ok(dll);
+    }
+    let tmp_zip = models_dir.join("ort.nupkg.zip");
+    let tmp_dir = models_dir.join("_ort_extract");
+    download_file_if_missing(ONNXRUNTIME_NUPKG_URL, &tmp_zip).await?;
+    let zip_clone = tmp_zip.clone();
+    let dir_clone = tmp_dir.clone();
+    let dll_clone = dll.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), AiError> {
+        let _ = std::fs::remove_dir_all(&dir_clone);
+        let status = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
+                    zip_clone.display().to_string().replace('\'', "''"),
+                    dir_clone.display().to_string().replace('\'', "''")
+                ),
+            ])
+            .status()
+            .map_err(|e| AiError::Provider(format!("extract onnxruntime.dll failed: {e}")))?;
+        if !status.success() {
+            return Err(AiError::Provider("Expand-Archive failed for onnxruntime.dll".into()));
+        }
+        let extracted = dir_clone.join("runtimes").join("win-x64").join("native").join("onnxruntime.dll");
+        if !extracted.is_file() {
+            return Err(AiError::Provider("onnxruntime.dll missing inside NuGet archive".into()));
+        }
+        std::fs::copy(&extracted, &dll_clone).map_err(|e| AiError::Provider(e.to_string()))?;
+        let _ = std::fs::remove_dir_all(&dir_clone);
+        let _ = std::fs::remove_file(&zip_clone);
+        Ok(())
+    })
+    .await
+    .map_err(|e| AiError::Provider(e.to_string()))??;
+    Ok(dll)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelPackStatus {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub installed: bool,
+    pub size_mb: f64,
+}
+
+fn dir_or_files_size(paths: &[PathBuf]) -> (bool, f64) {
+    let mut total: u64 = 0;
+    let mut all_ok = true;
+    for p in paths {
+        if p.is_file() {
+            total = total.saturating_add(std::fs::metadata(p).map(|m| m.len()).unwrap_or(0));
+        } else {
+            all_ok = false;
+        }
+    }
+    (all_ok, (total as f64) / (1024.0 * 1024.0))
+}
+
+pub fn list_model_packs(models_dir: &Path, voice: &str) -> Vec<ModelPackStatus> {
+    let s_dir = streaming_stt_dir(models_dir);
+    let (s_ok, s_mb) = dir_or_files_size(&[
+        s_dir.join(STREAMING_ENCODER_FILE),
+        s_dir.join(STREAMING_DECODER_FILE),
+        s_dir.join(STREAMING_JOINER_FILE),
+        s_dir.join(STREAMING_TOKENS_FILE),
+    ]);
+    let p_dir = parakeet_model_dir(models_dir);
+    let (p_ok, p_mb) = dir_or_files_size(&[p_dir.join("model.int8.onnx"), p_dir.join("tokens.txt")]);
+    let (k_ok, k_mb) = dir_or_files_size(&[
+        kokoro_model_path(models_dir),
+        kokoro_voice_path(models_dir, voice),
+        models_dir.join(ONNXRUNTIME_DLL_FILE),
+    ]);
+    let w_dir = kws_model_dir(models_dir);
+    let (w_ok, w_mb) = dir_or_files_size(&[
+        w_dir.join("encoder.onnx"),
+        w_dir.join("decoder.onnx"),
+        w_dir.join("joiner.onnx"),
+        w_dir.join("tokens.txt"),
+    ]);
+    vec![
+        ModelPackStatus {
+            id: "streaming".into(),
+            name: "Live Dictation (Zipformer 20M)".into(),
+            description: "Fast streaming English dictation (~45 MB)".into(),
+            installed: s_ok,
+            size_mb: s_mb,
+        },
+        ModelPackStatus {
+            id: "parakeet".into(),
+            name: "Accurate Offline (Parakeet CTC 1.1B)".into(),
+            description: "High-accuracy offline English STT via sherpa-onnx (~1.1 GB)".into(),
+            installed: p_ok,
+            size_mb: p_mb,
+        },
+        ModelPackStatus {
+            id: "kokoro".into(),
+            name: "Voice Output (Kokoro-82M + ONNX)".into(),
+            description: "Natural local TTS speech (~125 MB)".into(),
+            installed: k_ok,
+            size_mb: k_mb,
+        },
+        ModelPackStatus {
+            id: "kws".into(),
+            name: "Wake Word (Hey Pokey KWS 3.3M)".into(),
+            description: "Local opt-in Hey Pokey detector (~5 MB)".into(),
+            installed: w_ok,
+            size_mb: w_mb,
+        },
+    ]
+}
+
+pub fn delete_model_pack(models_dir: &Path, id: &str, voice: &str) -> Result<(), AiError> {
+    match id {
+        "streaming" => {
+            let d = streaming_stt_dir(models_dir);
+            if d.exists() {
+                std::fs::remove_dir_all(&d).map_err(|e| AiError::Provider(e.to_string()))?;
+            }
+        }
+        "parakeet" => {
+            let d = parakeet_model_dir(models_dir);
+            if d.exists() {
+                std::fs::remove_dir_all(&d).map_err(|e| AiError::Provider(e.to_string()))?;
+            }
+        }
+        "kokoro" => {
+            for p in [
+                kokoro_model_path(models_dir),
+                kokoro_voice_path(models_dir, voice),
+                models_dir.join(ONNXRUNTIME_DLL_FILE),
+            ] {
+                if p.exists() {
+                    let _ = std::fs::remove_file(&p);
+                }
+            }
+        }
+        "kws" => {
+            let d = kws_model_dir(models_dir);
+            if d.exists() {
+                std::fs::remove_dir_all(&d).map_err(|e| AiError::Provider(e.to_string()))?;
+            }
+        }
+        other => return Err(AiError::Provider(format!("Unknown model pack: {other}"))),
+    }
+    Ok(())
 }
 
 /// Downloads the lightweight `kws-gigaspeech-3.3m` wake-word model if missing (`W1`).
@@ -396,22 +560,16 @@ impl KokoroTtsEngine {
             let voice_path = kokoro_voice_path(models_dir, voice);
             let dll_path = models_dir.join(ONNXRUNTIME_DLL_FILE);
 
-            if !model_path.is_file() || !voice_path.is_file() {
+            if !model_path.is_file() || !voice_path.is_file() || !dll_path.is_file() {
                 return Err(AiError::Provider(
-                    "Kokoro-82M model or voice file missing in %APPDATA%/MiniJarvis/models".into(),
+                    "Kokoro-82M model, voice, or onnxruntime.dll missing in %APPDATA%/MiniJarvis/models".into(),
                 ));
             }
 
-            let env = if dll_path.is_file() {
-                ort::init_from(&dll_path)
-                    .map_err(|e| AiError::Provider(e.to_string()))?
-                    .build()
-                    .map_err(|e| AiError::Provider(e.to_string()))?
-            } else {
-                ort::init()
-                    .build()
-                    .map_err(|e| AiError::Provider(e.to_string()))?
-            };
+            let env = ort::init_from(&dll_path)
+                .map_err(|e| AiError::Provider(e.to_string()))?
+                .build()
+                .map_err(|e| AiError::Provider(e.to_string()))?;
 
             let vocab_raw: HashMap<String, i64> =
                 serde_json::from_str(include_str!("../data/kokoro_vocab.json"))
@@ -662,6 +820,72 @@ impl StreamingSttEngine {
     #[cfg(feature = "streaming-stt")]
     pub fn reset_stream(&self, stream: &sherpa_onnx::OnlineStream) {
         self.recognizer.reset(stream);
+    }
+}
+
+/// High-accuracy offline Parakeet CTC 1.1B STT engine powered by `sherpa-onnx` (`nus-companion` pattern).
+pub struct ParakeetOfflineEngine {
+    #[cfg(feature = "streaming-stt")]
+    recognizer: sherpa_onnx::OfflineRecognizer,
+}
+
+impl ParakeetOfflineEngine {
+    pub fn load(model_dir: &Path) -> Result<Self, AiError> {
+        #[cfg(feature = "streaming-stt")]
+        {
+            let model = model_dir.join("model.int8.onnx");
+            let tokens = model_dir.join("tokens.txt");
+            for p in [&model, &tokens] {
+                if !p.is_file() {
+                    return Err(AiError::Provider(format!(
+                        "Parakeet CTC file missing: {}",
+                        p.display()
+                    )));
+                }
+            }
+            let mut config = sherpa_onnx::OfflineRecognizerConfig::default();
+            config.feat_config.sample_rate = 16_000;
+            config.feat_config.feature_dim = 80;
+            config.model_config.nemo_ctc.model = Some(model.to_string_lossy().into_owned());
+            config.model_config.tokens = Some(tokens.to_string_lossy().into_owned());
+            config.model_config.model_type = Some("nemo_ctc".to_string());
+            config.model_config.num_threads = 2;
+            config.model_config.provider = Some("cpu".to_string());
+            config.model_config.debug = false;
+            config.decoding_method = Some("greedy_search".to_string());
+
+            let recognizer = sherpa_onnx::OfflineRecognizer::create(&config).ok_or_else(|| {
+                AiError::Provider("sherpa-onnx OfflineRecognizer::create failed".into())
+            })?;
+            Ok(Self { recognizer })
+        }
+        #[cfg(not(feature = "streaming-stt"))]
+        {
+            let _ = model_dir;
+            Err(AiError::Provider("streaming-stt feature is not enabled".into()))
+        }
+    }
+
+    pub fn transcribe_16k(&self, samples_16k: &[f32]) -> Result<String, AiError> {
+        if samples_16k.is_empty() {
+            return Ok(String::new());
+        }
+        #[cfg(feature = "streaming-stt")]
+        {
+            let stream = self.recognizer.create_stream();
+            stream.accept_waveform(16_000, samples_16k);
+            self.recognizer.decode(&stream);
+            let text = self
+                .recognizer
+                .get_result(&stream)
+                .map(|r| r.text.trim().to_string())
+                .unwrap_or_default();
+            Ok(text)
+        }
+        #[cfg(not(feature = "streaming-stt"))]
+        {
+            Ok(String::new())
+        }
     }
 }
 

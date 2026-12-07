@@ -1,11 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use mini_jarvis_ai::local_models::{
-    download_file_if_missing, download_file_with_progress, ensure_kws_models,
-    ensure_streaming_stt_models, fetch_github_release_asset, kokoro_model_path, kokoro_voice_path,
-    split_sentences_for_tts, whisper_model_path, KokoroTtsEngine, StreamingCommitter,
-    StreamingSttEngine, WakeWordEngine, WhisperSttEngine, KOKORO_MODEL_URL, KOKORO_VOICE_BASE_URL,
-    ONNXRUNTIME_DLL_FILE, WHISPER_BASE_EN_URL,
+    delete_model_pack, download_file_if_missing, download_file_with_progress, ensure_kws_models,
+    ensure_onnxruntime_dll, ensure_streaming_stt_models, fetch_github_release_asset,
+    kokoro_model_path, kokoro_voice_path, list_model_packs, parakeet_model_dir,
+    split_sentences_for_tts, streaming_stt_dir, whisper_model_path, KokoroTtsEngine,
+    ModelPackStatus, ParakeetOfflineEngine, StreamingCommitter, StreamingSttEngine,
+    WakeWordEngine, KOKORO_MODEL_URL, KOKORO_VOICE_BASE_URL, ONNXRUNTIME_DLL_FILE,
+    PARAKEET_CTC_BASE_URL, STREAMING_DECODER_FILE, STREAMING_ENCODER_FILE, STREAMING_JOINER_FILE,
+    STREAMING_STT_BASE_URL, STREAMING_TOKENS_FILE, WHISPER_BASE_EN_URL,
 };
 use mini_jarvis_ai::{
     run_do_command as ai_run_do_command, stream_chat, stream_vision, AgentToolCall, AiErrorKind,
@@ -172,6 +175,7 @@ struct AppState {
     whisper_last_used: Arc<Mutex<Instant>>,
     streaming_stt_engine: Arc<Mutex<Option<StreamingSttEngine>>>,
     streaming_stt_last_used: Arc<Mutex<Instant>>,
+    parakeet_engine: Arc<Mutex<Option<ParakeetOfflineEngine>>>,
     kokoro_engine: Arc<Mutex<Option<KokoroTtsEngine>>>,
     kokoro_last_used: Arc<Mutex<Instant>>,
     tts_cancel: Arc<AtomicBool>,
@@ -1053,9 +1057,12 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                                     if is_target_still_valid(t.hwnd) {
                                         let cancel_flag = state.typing_cancel.clone();
                                         let hwnd = t.hwnd;
-                                        let _ = tokio::task::spawn_blocking(move || {
+                                        let res = tokio::task::spawn_blocking(move || {
                                             type_into_window_with_delay(Some(hwnd), &delta, 0, &cancel_flag, |_, _| {})
                                         }).await;
+                                        if let Ok(Err(e)) = res {
+                                            show_notice_toast(&app_h, "Dictation typing blocked", &e.to_string());
+                                        }
                                         // P2-A2: re-place listening popup only when a word commits.
                                         let new_anchor = capture_caret_anchor_rect(t.hwnd);
                                         let w = work_area_for_rect(&new_anchor);
@@ -1171,24 +1178,18 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
             return;
         }
 
-        let recorder = match MicRecorder::start() {
-            Ok(r) => Some(r),
-            Err(e) => {
-                if let Some(w) = app_h.get_webview_window("listening") {
-                    let _ = w.close();
-                }
-                let _ = app_h.emit_to("mascot", "mascot:listening", false);
-                state.dictation_active.store(false, Ordering::Relaxed);
-                show_notice_toast(&app_h, "Microphone error", &e.to_string());
-                return;
-            }
-        };
+        if let Ok(mut buf) = state.dictation_pcm_buf.lock() {
+            buf.clear();
+        }
+        state.dictation_web_rms.store(0, Ordering::Relaxed);
 
-        // Accurate mode (`S1-A5`): record up to 30s or until user stops.
+        // Accurate mode (`S1-A5` / Parakeet CTC 1.1B): record up to 30s or until user stops.
         let _ = tokio::time::timeout(Duration::from_secs(30), stop_rx).await;
 
-        let audio_16k = recorder
-            .map(|r| r.stop_and_take_16k_mono())
+        let audio_16k = state
+            .dictation_pcm_buf
+            .lock()
+            .map(|mut g| std::mem::take(&mut *g))
             .unwrap_or_default();
 
         if state.dictation_cancel.load(Ordering::Relaxed) {
@@ -1214,45 +1215,49 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 pending_word: None,
                 first_word_ms: None,
                 mic_rms: Some(0.0),
-                status_hint: Some("Transcribing...".to_string()),
+                status_hint: Some("Transcribing with Parakeet 1.1B...".to_string()),
                 word_count: None,
                 error_title: None,
                 error_message: None,
             },
         );
 
-        let trimmed_pcm: Vec<f32> = trim_silence_vad(&audio_16k, 0.012).to_vec();
+        let trimmed_pcm: Vec<f32> = trim_silence_vad(&audio_16k, 0.008).to_vec();
         let transcript = if trimmed_pcm.is_empty() {
             String::new()
         } else {
-            let wp = whisper_model_path(&models_dir());
-            if !wp.is_file()
-                && let Err(e) = download_file_if_missing(WHISPER_BASE_EN_URL, &wp).await
-            {
-                if let Some(w) = app_h.get_webview_window("listening") {
-                    let _ = w.close();
+            let pdir = parakeet_model_dir(&models_dir());
+            if !pdir.join("model.int8.onnx").is_file() || !pdir.join("tokens.txt").is_file() {
+                if let Err(e) = download_file_if_missing(&format!("{PARAKEET_CTC_BASE_URL}/model.int8.onnx"), &pdir.join("model.int8.onnx")).await {
+                    if let Some(w) = app_h.get_webview_window("listening") {
+                        let _ = w.close();
+                    }
+                    let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                    state.dictation_active.store(false, Ordering::Relaxed);
+                    show_notice_toast(&app_h, "Parakeet download failed", &e.to_string());
+                    return;
                 }
-                let _ = app_h.emit_to("mascot", "mascot:listening", false);
-                state.dictation_active.store(false, Ordering::Relaxed);
-                show_notice_toast(&app_h, "Whisper model download failed", &e.to_string());
-                return;
+                if let Err(e) = download_file_if_missing(&format!("{PARAKEET_CTC_BASE_URL}/tokens.txt"), &pdir.join("tokens.txt")).await {
+                    if let Some(w) = app_h.get_webview_window("listening") {
+                        let _ = w.close();
+                    }
+                    let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                    state.dictation_active.store(false, Ordering::Relaxed);
+                    show_notice_toast(&app_h, "Parakeet tokens failed", &e.to_string());
+                    return;
+                }
             }
-            let whisper_arc = state.whisper_engine.clone();
-            let last_used_arc = state.whisper_last_used.clone();
+            let parakeet_arc = state.parakeet_engine.clone();
             let stt_res = tokio::task::spawn_blocking(move || -> Result<String, String> {
-                let mut guard = whisper_arc
+                let mut guard = parakeet_arc
                     .lock()
-                    .map_err(|_| "whisper lock poisoned".to_string())?;
+                    .map_err(|_| "parakeet lock poisoned".to_string())?;
                 if guard.is_none() {
-                    let eng = WhisperSttEngine::load(&wp).map_err(|e| e.to_string())?;
+                    let eng = ParakeetOfflineEngine::load(&pdir).map_err(|e| e.to_string())?;
                     *guard = Some(eng);
                 }
-                if let Ok(mut ts) = last_used_arc.lock() {
-                    *ts = Instant::now();
-                }
-                let eng = guard.as_ref().expect("whisper engine initialized");
-                eng.transcribe_16k_mono(&trimmed_pcm)
-                    .map_err(|e| e.to_string())
+                let eng = guard.as_ref().expect("parakeet engine initialized");
+                eng.transcribe_16k(&trimmed_pcm).map_err(|e| e.to_string())
             })
             .await;
 
@@ -1803,6 +1808,9 @@ async fn speak_text_internal(app: &tauri::AppHandle, text: String) -> Result<(),
     let kp = kokoro_model_path(&mdir);
     let vp = kokoro_voice_path(&mdir, &cfg.kokoro_voice);
     let voice_url = format!("{KOKORO_VOICE_BASE_URL}/{}.bin", cfg.kokoro_voice);
+    ensure_onnxruntime_dll(&mdir)
+        .await
+        .map_err(|e| e.to_string())?;
     download_file_if_missing(KOKORO_MODEL_URL, &kp)
         .await
         .map_err(|e| e.to_string())?;
@@ -1904,8 +1912,152 @@ async fn download_local_models(
         .await
         .map_err(|e| e.to_string())?;
     }
+    let _ = ensure_onnxruntime_dll(&mdir).await;
     let _ = mdir.join(ONNXRUNTIME_DLL_FILE);
     Ok(())
+}
+
+#[tauri::command]
+fn get_model_packs(state: tauri::State<'_, AppState>) -> Vec<ModelPackStatus> {
+    let voice = state
+        .config
+        .lock()
+        .map(|g| g.kokoro_voice.clone())
+        .unwrap_or_else(|_| "af_heart".to_string());
+    list_model_packs(&models_dir(), &voice)
+}
+
+#[tauri::command]
+async fn download_model_pack(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<Vec<ModelPackStatus>, String> {
+    let voice = state
+        .config
+        .lock()
+        .map(|g| g.kokoro_voice.clone())
+        .unwrap_or_else(|_| "af_heart".to_string());
+    let mdir = models_dir();
+    match id.as_str() {
+        "streaming" => {
+            let sdir = streaming_stt_dir(&mdir);
+            let files = [
+                STREAMING_ENCODER_FILE,
+                STREAMING_DECODER_FILE,
+                STREAMING_JOINER_FILE,
+                STREAMING_TOKENS_FILE,
+            ];
+            for (idx, file) in files.iter().enumerate() {
+                let app_h = app.clone();
+                let lbl = format!("Zipformer ({file})");
+                let url = format!("{STREAMING_STT_BASE_URL}/{file}");
+                download_file_with_progress(&url, &sdir.join(file), move |downloaded, total| {
+                    let _ = app_h.emit_to(
+                        "settings",
+                        "models:download-progress",
+                        ModelDownloadProgress {
+                            label: lbl.clone(),
+                            downloaded,
+                            total,
+                            step: idx + 1,
+                            total_steps: files.len(),
+                        },
+                    );
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        "parakeet" => {
+            let pdir = parakeet_model_dir(&mdir);
+            let files = ["model.int8.onnx", "tokens.txt"];
+            for (idx, file) in files.iter().enumerate() {
+                let app_h = app.clone();
+                let lbl = format!("Parakeet 1.1B ({file})");
+                let url = format!("{PARAKEET_CTC_BASE_URL}/{file}");
+                download_file_with_progress(&url, &pdir.join(file), move |downloaded, total| {
+                    let _ = app_h.emit_to(
+                        "settings",
+                        "models:download-progress",
+                        ModelDownloadProgress {
+                            label: lbl.clone(),
+                            downloaded,
+                            total,
+                            step: idx + 1,
+                            total_steps: files.len(),
+                        },
+                    );
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        "kokoro" => {
+            ensure_onnxruntime_dll(&mdir)
+                .await
+                .map_err(|e| e.to_string())?;
+            let voice_url = format!("{KOKORO_VOICE_BASE_URL}/{voice}.bin");
+            let targets = [
+                ("Kokoro-82M INT8", KOKORO_MODEL_URL.to_string(), kokoro_model_path(&mdir)),
+                ("Kokoro Voice", voice_url, kokoro_voice_path(&mdir, &voice)),
+            ];
+            for (idx, (label, url, dest)) in targets.iter().enumerate() {
+                let app_h = app.clone();
+                let lbl = (*label).to_string();
+                download_file_with_progress(url, dest, move |downloaded, total| {
+                    let _ = app_h.emit_to(
+                        "settings",
+                        "models:download-progress",
+                        ModelDownloadProgress {
+                            label: lbl.clone(),
+                            downloaded,
+                            total,
+                            step: idx + 1,
+                            total_steps: targets.len(),
+                        },
+                    );
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        "kws" => {
+            ensure_kws_models(&mdir)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        other => return Err(format!("Unknown model pack: {other}")),
+    }
+    Ok(list_model_packs(&mdir, &voice))
+}
+
+#[tauri::command]
+fn delete_model_pack_cmd(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<Vec<ModelPackStatus>, String> {
+    if id == "streaming"
+        && let Ok(mut g) = state.streaming_stt_engine.lock()
+    {
+        *g = None;
+    } else if id == "parakeet"
+        && let Ok(mut g) = state.parakeet_engine.lock()
+    {
+        *g = None;
+    } else if id == "kokoro"
+        && let Ok(mut g) = state.kokoro_engine.lock()
+    {
+        *g = None;
+    }
+    let voice = state
+        .config
+        .lock()
+        .map(|g| g.kokoro_voice.clone())
+        .unwrap_or_else(|_| "af_heart".to_string());
+    let mdir = models_dir();
+    delete_model_pack(&mdir, &id, &voice).map_err(|e| e.to_string())?;
+    Ok(list_model_packs(&mdir, &voice))
 }
 
 #[tauri::command]
@@ -3362,6 +3514,7 @@ fn main() {
             whisper_last_used: Arc::new(Mutex::new(Instant::now())),
             streaming_stt_engine: Arc::new(Mutex::new(None)),
             streaming_stt_last_used: Arc::new(Mutex::new(Instant::now())),
+            parakeet_engine: Arc::new(Mutex::new(None)),
             kokoro_engine: Arc::new(Mutex::new(None)),
             kokoro_last_used: Arc::new(Mutex::new(Instant::now())),
             tts_cancel: Arc::new(AtomicBool::new(false)),
@@ -3553,6 +3706,9 @@ fn main() {
             speak_text,
             stop_speaking,
             download_local_models,
+            get_model_packs,
+            download_model_pack,
+            delete_model_pack_cmd,
             list_installed_apps,
             open_app,
             request_close_app,

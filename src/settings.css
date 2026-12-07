@@ -410,6 +410,59 @@ select:focus {
   color: var(--mu);
 }
 
+.model-packs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mp-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--ln);
+}
+
+.mp-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.mp-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tx);
+}
+
+.mp-desc {
+  font-size: 11px;
+  color: var(--mu);
+}
+
+.mp-act {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-danger {
+  border: 1px solid rgba(255, 138, 122, 0.45);
+  background: rgba(255, 138, 122, 0.16);
+  color: var(--wr);
+  border-radius: var(--rs);
+  padding: 5px 10px;
+  font: 11.5px/1.2 "Segoe UI", system-ui, sans-serif;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-danger:hover {
+  background: rgba(255, 138, 122, 0.28);
+}
+
 .btn-primary,
 .btn-secondary {
   border-radius: var(--rs);

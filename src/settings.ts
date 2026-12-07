@@ -366,4 +366,100 @@ document.getElementById("download-models-btn")?.addEventListener("click", async 
   }
 });
 
+const modelPacksEl = document.getElementById("model-packs") as HTMLDivElement | null;
+
+interface ModelPackStatus {
+  id: string;
+  name: string;
+  description: string;
+  installed: boolean;
+  size_mb: number;
+}
+
+let pendingDeleteId: string | null = null;
+
+function renderModelPacks(packs: ModelPackStatus[]): void {
+  if (!modelPacksEl) return;
+  modelPacksEl.innerHTML = "";
+  for (const p of packs) {
+    const card = document.createElement("div");
+    card.className = "mp-card";
+    const info = document.createElement("div");
+    info.className = "mp-info";
+    const nm = document.createElement("div");
+    nm.className = "mp-name";
+    nm.textContent = p.name;
+    const desc = document.createElement("div");
+    desc.className = "mp-desc";
+    desc.textContent = p.installed
+      ? `Installed (${p.size_mb.toFixed(1)} MB) · ${p.description}`
+      : p.description;
+    info.append(nm, desc);
+
+    const act = document.createElement("div");
+    act.className = "mp-act";
+    if (!p.installed) {
+      const dlBtn = document.createElement("button");
+      dlBtn.type = "button";
+      dlBtn.className = "btn-secondary";
+      dlBtn.textContent = "Download";
+      dlBtn.onclick = async () => {
+        modelsStatus.textContent = `Downloading ${p.name}...`;
+        modelsStatus.className = "status-msg";
+        if (dlProgress) dlProgress.hidden = false;
+        try {
+          const next = await invoke<ModelPackStatus[]>("download_model_pack", { id: p.id });
+          renderModelPacks(next);
+          modelsStatus.textContent = `${p.name} ready`;
+          modelsStatus.className = "status-msg ok";
+        } catch (err) {
+          modelsStatus.textContent = String(err);
+          modelsStatus.className = "status-msg err";
+        }
+      };
+      act.appendChild(dlBtn);
+    } else if (pendingDeleteId === p.id) {
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn-secondary";
+      cancelBtn.textContent = "Cancel";
+      cancelBtn.onclick = () => {
+        pendingDeleteId = null;
+        renderModelPacks(packs);
+      };
+      const confirmBtn = document.createElement("button");
+      confirmBtn.type = "button";
+      confirmBtn.className = "btn-danger";
+      confirmBtn.textContent = "Confirm Delete";
+      confirmBtn.onclick = async () => {
+        pendingDeleteId = null;
+        try {
+          const next = await invoke<ModelPackStatus[]>("delete_model_pack_cmd", { id: p.id });
+          renderModelPacks(next);
+          modelsStatus.textContent = `Deleted ${p.name}`;
+          modelsStatus.className = "status-msg";
+        } catch (err) {
+          modelsStatus.textContent = String(err);
+          modelsStatus.className = "status-msg err";
+        }
+      };
+      act.append(cancelBtn, confirmBtn);
+    } else {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn-danger";
+      delBtn.textContent = "Delete";
+      delBtn.onclick = () => {
+        pendingDeleteId = p.id;
+        renderModelPacks(packs);
+      };
+      act.appendChild(delBtn);
+    }
+    card.append(info, act);
+    modelPacksEl.appendChild(card);
+  }
+}
+
+void invoke<ModelPackStatus[]>("get_model_packs").then(renderModelPacks);
+
 void invoke<SettingsState>("settings_ready").then(applyState);

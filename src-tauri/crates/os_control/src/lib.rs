@@ -21,7 +21,7 @@ use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::System::Threading::{
-    OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentThreadId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationValuePattern, UIA_ButtonControlTypeId,
@@ -37,10 +37,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowLongPtrW,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
-    SetWindowLongPtrW, GUITHREADINFO, GWL_EXSTYLE, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    AttachThreadInput, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
+    SetForegroundWindow, SetWindowLongPtrW, GUITHREADINFO, GWL_EXSTYLE, SM_CXSCREEN,
+    SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 /// Errors from Win32 / UIA OS control operations.
@@ -1034,8 +1035,30 @@ where
                     return Err(OsControlError::NoTarget);
                 }
                 let h = HWND(raw as *mut core::ffi::c_void);
-                let _ = SetForegroundWindow(h);
-                std::thread::sleep(std::time::Duration::from_millis(60));
+                let fg = GetForegroundWindow();
+                if fg != h {
+                    let cur_tid = GetCurrentThreadId();
+                    let fg_tid = if !fg.0.is_null() {
+                        GetWindowThreadProcessId(fg, None)
+                    } else {
+                        0
+                    };
+                    let tgt_tid = GetWindowThreadProcessId(h, None);
+                    if fg_tid != 0 && fg_tid != cur_tid {
+                        let _ = AttachThreadInput(cur_tid, fg_tid, true);
+                    }
+                    if tgt_tid != 0 && tgt_tid != cur_tid && tgt_tid != fg_tid {
+                        let _ = AttachThreadInput(cur_tid, tgt_tid, true);
+                    }
+                    let _ = SetForegroundWindow(h);
+                    if tgt_tid != 0 && tgt_tid != cur_tid && tgt_tid != fg_tid {
+                        let _ = AttachThreadInput(cur_tid, tgt_tid, false);
+                    }
+                    if fg_tid != 0 && fg_tid != cur_tid {
+                        let _ = AttachThreadInput(cur_tid, fg_tid, false);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(45));
+                }
                 h
             }
             _ => GetForegroundWindow(),
