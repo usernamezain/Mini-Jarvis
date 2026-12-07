@@ -67,3 +67,12 @@
 - `src/panel.ts`: wired `"panel:mode"` `"do"` -> `execute_do_command`.
 - `src-tauri/src/main.rs`: added `execute_do_command` routing `app_open` (`open_app_internal`), `app_close` (`request_close_app_internal`), and `compose_write` (types draft into captured field or opens Pokey Notes; never presses Send).
 - Verified on Windows CI run `47794910988` (`db8f932`, `3m8s`, 21 unit tests passed, clippy clean). Uploaded `mini-jarvis.exe` to `dev-latest`.
+
+## 2026-12-07 — STEP 6 (W1 Opt-in Local "Hey Pokey" Wake Word)
+- `src-tauri/crates/core/src/lib.rs`: added `wake_word_enabled: bool` (default `false`) to `AppConfig`.
+- `src-tauri/crates/ai/src/local_models.rs`: added `WakeWordEngine` (`sherpa_onnx::KeywordSpotter`, `kws-gigaspeech-3.3m` int8), `compile_bpe_keyword()`, and unit test (`22 passed` total workspace).
+- `src/mascot.html|css|ts`: added visible green `.mic-ind` indicator and `"mascot:wake-armed"` listener.
+- `src/settings.html|ts`: added `Wake word ("Hey Pokey", local)` opt-in checkbox (default OFF).
+- `src-tauri/src/main.rs`: added `spawn_wake_word_loop` (local mic stream when armed, `capture_target_before_ui()`, streaming STT until silence endpoint, `execute_do_command_internal`, visible indicator).
+- Updated `docs/DECISIONS.md` (`1q`), `ROADMAP.md` (`W1 | DONE`), and `docs/MANUAL_CHECKS.md` (`W1-01..W1-03`).
+- Verified on Windows CI run `47796614638` (`204e347`, `3m24s`, `cargo clippy -- -D warnings` clean, 22 unit tests passed, `tauri build --no-bundle` succeeded). Uploaded `mini-jarvis.exe` to `dev-latest`.
