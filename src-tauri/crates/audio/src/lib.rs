@@ -108,12 +108,12 @@ impl MicRecorder {
             let device = host
                 .default_input_device()
                 .ok_or_else(|| AudioError::NoDevice("no default microphone found".into()))?;
-            let device_name = device.name().unwrap_or_else(|_| "Default Mic".to_string());
             let config = device
                 .default_input_config()
                 .map_err(|e| AudioError::Stream(e.to_string()))?;
             let sample_rate = config.sample_rate();
             let channels = config.channels();
+            let device_name = format!("{sample_rate}Hz/{channels}ch");
             let samples = Arc::new(Mutex::new(Vec::<f32>::with_capacity(
                 sample_rate as usize * 10,
             )));
