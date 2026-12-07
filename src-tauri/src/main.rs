@@ -1,8 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use mini_jarvis_ai::local_models::{
-    download_file_if_missing, download_file_with_progress, ensure_streaming_stt_models,
-    fetch_github_release_asset, kokoro_model_path, kokoro_voice_path, kws_model_dir,
+    download_file_if_missing, download_file_with_progress, ensure_kws_models,
+    ensure_streaming_stt_models, fetch_github_release_asset, kokoro_model_path, kokoro_voice_path,
     split_sentences_for_tts, whisper_model_path, KokoroTtsEngine, StreamingCommitter,
     StreamingSttEngine, WakeWordEngine, WhisperSttEngine, KOKORO_MODEL_URL, KOKORO_VOICE_BASE_URL,
     ONNXRUNTIME_DLL_FILE, WHISPER_BASE_EN_URL,
@@ -995,14 +995,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                             quiet_ticks = 0;
                         }
 
-                        // Gentle AGC for quiet laptop mics so sherpa-onnx decodes reliably.
-                        let peak = chunk.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
-                        if peak > 0.0005 && peak < 0.08 {
-                            let gain = (0.12 / peak).clamp(1.0, 8.0);
-                            for s in &mut chunk {
-                                *s = (*s * gain).clamp(-1.0, 1.0);
-                            }
-                        }
+                        boost_quiet_mic(&mut chunk);
 
                         let (partial_text, is_endpoint) = {
                             let guard = state.streaming_stt_engine.lock();
@@ -1045,7 +1038,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                         if text_changed || tick_count.is_multiple_of(2) {
                             last_partial = partial_text.clone();
                             let hint = if first_word_ms.is_none() && quiet_ticks >= 35 {
-                                Some("Mic very quiet — check input device".to_string())
+                                Some(format!("Mic quiet ({})", recorder.device_name()))
                             } else {
                                 Some("Listening".to_string())
                             };
@@ -2134,13 +2127,23 @@ async fn execute_do_command_internal(
     Ok(outcome)
 }
 
+fn boost_quiet_mic(chunk: &mut [f32]) {
+    let peak = chunk.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+    if peak > 0.0005 && peak < 0.08 {
+        let gain = (0.12 / peak).clamp(1.0, 8.0);
+        for s in chunk {
+            *s = (*s * gain).clamp(-1.0, 1.0);
+        }
+    }
+}
+
 #[tauri::command]
 async fn execute_do_command(
     app: tauri::AppHandle,
     command: String,
-    voice_triggered: bool,
+    voice_triggered: Option<bool>,
 ) -> Result<String, String> {
-    execute_do_command_internal(&app, command, voice_triggered).await
+    execute_do_command_internal(&app, command, voice_triggered.unwrap_or(false)).await
 }
 
 fn spawn_wake_word_loop(app: tauri::AppHandle) {
@@ -2154,7 +2157,17 @@ fn spawn_wake_word_loop(app: tauri::AppHandle) {
     }
 
     tauri::async_runtime::spawn(async move {
-        let kws_dir = kws_model_dir(&models_dir());
+        let kws_dir = match ensure_kws_models(&models_dir()).await {
+            Ok(d) => d,
+            Err(e) => {
+                app.state::<AppState>()
+                    .wake_word_running
+                    .store(false, Ordering::Relaxed);
+                let _ = app.emit_to("mascot", "mascot:wake-armed", false);
+                show_notice_toast(&app, "Hey Pokey model download failed", &e.to_string());
+                return;
+            }
+        };
         let kws = match tokio::task::spawn_blocking(move || WakeWordEngine::load(&kws_dir)).await {
             Ok(Ok(engine)) => engine,
             Ok(Err(e)) => {
@@ -2210,10 +2223,13 @@ fn spawn_wake_word_loop(app: tauri::AppHandle) {
                 if !still_enabled {
                     break;
                 }
-                let chunk = recorder.take_new_16k_mono();
-                if !chunk.is_empty() && kws.check_chunk(&stream, &chunk) {
-                    woke = true;
-                    break;
+                let mut chunk = recorder.take_new_16k_mono();
+                if !chunk.is_empty() {
+                    boost_quiet_mic(&mut chunk);
+                    if kws.check_chunk(&stream, &chunk) {
+                        woke = true;
+                        break;
+                    }
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }

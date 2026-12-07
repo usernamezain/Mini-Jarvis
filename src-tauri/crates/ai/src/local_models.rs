@@ -80,9 +80,27 @@ pub const STREAMING_DECODER_FILE: &str = "decoder-epoch-99-avg-1.onnx";
 pub const STREAMING_JOINER_FILE: &str = "joiner-epoch-99-avg-1.int8.onnx";
 pub const STREAMING_TOKENS_FILE: &str = "tokens.txt";
 pub const KWS_DIR_NAME: &str = "kws-gigaspeech-3.3m";
+pub const KWS_BASE_URL: &str =
+    "https://huggingface.co/csukuangfj/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/resolve/main";
 
 pub fn kws_model_dir(models_dir: &Path) -> PathBuf {
     models_dir.join(KWS_DIR_NAME)
+}
+
+/// Downloads the lightweight `kws-gigaspeech-3.3m` wake-word model if missing (`W1`).
+pub async fn ensure_kws_models(models_dir: &Path) -> Result<PathBuf, AiError> {
+    let dir = kws_model_dir(models_dir);
+    let files = [
+        ("encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx", "encoder.onnx"),
+        ("decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx", "decoder.onnx"),
+        ("joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx", "joiner.onnx"),
+        ("tokens.txt", "tokens.txt"),
+    ];
+    for (remote, local) in files {
+        let url = format!("{KWS_BASE_URL}/{remote}");
+        download_file_if_missing(&url, &dir.join(local)).await?;
+    }
+    Ok(dir)
 }
 
 /// Greedily encodes a wake phrase into space-separated BPE tokens using `tokens.txt` (`W1`).

@@ -184,22 +184,26 @@ pub enum VisionAction {
     CopyText,
 }
 
-/// Builds the concise instruction prompt for a region-capture vision action.
+/// Builds the concise instruction prompt for a region-capture vision action with strict constraints.
 pub fn vision_prompt(action: VisionAction, user_prompt: Option<&str>) -> String {
     match action {
-        VisionAction::Ask => user_prompt
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Explain what is shown in this screen region concisely.")
-            .to_string(),
+        VisionAction::Ask => {
+            let q = user_prompt
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Explain what is shown in this screen region concisely.");
+            format!(
+                "{q}\n\nSTRICT CONSTRAINTS: Answer in 1-4 short lines. Never use raw `##` markdown headings or filler."
+            )
+        }
         VisionAction::Translate => {
-            "Translate all visible text in this screen region into natural English. Output only the translation.".to_string()
+            "Translate all visible text in this screen region into natural English. STRICT CONSTRAINTS: Output ONLY the translation. No preamble, no explanations, and no raw `##` markdown headings.".to_string()
         }
         VisionAction::Calculate => {
-            "Extract the numbers or math expression in this screen region and compute the exact result concisely. Show the calculation and final answer.".to_string()
+            "Extract any math, numbers, or calculation in this screen region and compute the exact result concisely. STRICT CONSTRAINTS: If there is NO math, equation, or calculation in the image, reply ONLY with: \"There is no calculation in this selection.\" Do not invent numbers or add extra commentary.".to_string()
         }
         VisionAction::CopyText => {
-            "Transcribe all visible text in this screen region verbatim, preserving line breaks. Output only the extracted text.".to_string()
+            "Transcribe all visible text in this screen region verbatim, preserving line breaks. STRICT CONSTRAINTS: Output ONLY the extracted text, nothing else.".to_string()
         }
     }
 }

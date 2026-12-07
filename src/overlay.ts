@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-type VisionAction = "ask" | "translate" | "calculate" | "copy_text";
+type VisionAction = "ask" | "translate" | "calculate" | "copy_text" | "recapture";
 
 interface OverlayBounds {
   width: number;
@@ -110,6 +110,14 @@ document.querySelectorAll<HTMLButtonElement>("#tb button").forEach((btn) => {
   btn.addEventListener("click", () => {
     const act = btn.dataset.act as VisionAction | undefined;
     if (!act) return;
+    if (act === "recapture") {
+      tb?.classList.remove("on");
+      if (askForm) askForm.hidden = true;
+      if (sel) sel.hidden = true;
+      document.body.classList.remove("has-sel");
+      rect = { x: 0, y: 0, w: 0, h: 0 };
+      return;
+    }
     if (act === "ask") {
       if (tb) tb.classList.remove("on");
       if (askForm) {

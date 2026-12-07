@@ -92,6 +92,7 @@ pub struct MicRecorder {
     samples: Arc<Mutex<Vec<f32>>>,
     sample_rate: u32,
     channels: u16,
+    device_name: String,
     rms_bits: Arc<AtomicU32>,
     #[cfg(feature = "audio-io")]
     _stream: cpal::Stream,
@@ -107,6 +108,7 @@ impl MicRecorder {
             let device = host
                 .default_input_device()
                 .ok_or_else(|| AudioError::NoDevice("no default microphone found".into()))?;
+            let device_name = device.name().unwrap_or_else(|_| "Default Mic".to_string());
             let config = device
                 .default_input_config()
                 .map_err(|e| AudioError::Stream(e.to_string()))?;
@@ -170,6 +172,7 @@ impl MicRecorder {
                 samples,
                 sample_rate,
                 channels,
+                device_name,
                 rms_bits,
                 _stream: stream,
             })
@@ -186,6 +189,11 @@ impl MicRecorder {
     /// Returns the most recent microphone RMS amplitude (`0.0..=1.0`).
     pub fn live_rms(&self) -> f32 {
         f32::from_bits(self.rms_bits.load(Ordering::Relaxed))
+    }
+
+    /// Returns the active Windows microphone device name.
+    pub fn device_name(&self) -> &str {
+        &self.device_name
     }
 
     /// Stops recording and returns 16 kHz mono PCM ready for Whisper.

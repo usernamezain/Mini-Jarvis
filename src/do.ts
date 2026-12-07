@@ -56,7 +56,7 @@ form?.addEventListener("submit", async (e) => {
     bodyEl.innerHTML = '<i class="sk"></i><i class="sk" style="width:80%"></i><i class="sk" style="width:55%"></i>';
   }
   try {
-    const reply = await invoke<string>("execute_do_command", { command: cmd });
+    const reply = await invoke<string>("execute_do_command", { command: cmd, voiceTriggered: false });
     setMascot("ok", "Done");
     if (bodyEl) {
       const p = document.createElement("p");
