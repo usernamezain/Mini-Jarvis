@@ -241,43 +241,6 @@ pub fn panel_window_bounds(
     }
 }
 
-/// Computes physical window bounds for a popup anchored near `anchor` (e.g. capture selection), clamped inside `work` (`P1-A1`).
-pub fn anchored_popup_bounds(
-    work: &MonitorWorkArea,
-    anchor: &PhysicalRect,
-    logical_width: i32,
-    logical_height: i32,
-) -> PhysicalRect {
-    let scale = work.dpi.max(96) as f64 / 96.0;
-    let width = ((logical_width as f64) * scale)
-        .round()
-        .clamp(1.0, work.width() as f64) as i32;
-    let height = ((logical_height as f64) * scale)
-        .round()
-        .clamp(1.0, work.height() as f64) as i32;
-    let gap = (10.0 * scale).round() as i32;
-
-    let ideal_x = anchor.x + (anchor.width - width) / 2;
-    let x = ideal_x.clamp(work.left, (work.right - width).max(work.left));
-
-    let below_y = anchor.y + anchor.height + gap;
-    let above_y = anchor.y - height - gap;
-    let y = if below_y + height <= work.bottom {
-        below_y
-    } else if above_y >= work.top {
-        above_y
-    } else {
-        (anchor.y + (anchor.height - height) / 2).clamp(work.top, (work.bottom - height).max(work.top))
-    };
-
-    PhysicalRect {
-        x,
-        y,
-        width,
-        height,
-    }
-}
-
 /// Raw RGBA screenshot of the entire Windows virtual desktop.
 #[derive(Debug, Clone)]
 pub struct CapturedScreen {
@@ -461,43 +424,6 @@ pub fn toast_window_bounds(
     }
 }
 
-/// Computes physical window bounds for a popup anchored near `anchor` (e.g. capture selection), clamped inside `work` (`P1-A1`).
-pub fn anchored_popup_bounds(
-    work: &MonitorWorkArea,
-    anchor: &PhysicalRect,
-    logical_width: i32,
-    logical_height: i32,
-) -> PhysicalRect {
-    let scale = work.dpi.max(96) as f64 / 96.0;
-    let width = ((logical_width as f64) * scale)
-        .round()
-        .clamp(1.0, work.width() as f64) as i32;
-    let height = ((logical_height as f64) * scale)
-        .round()
-        .clamp(1.0, work.height() as f64) as i32;
-    let gap = (10.0 * scale).round() as i32;
-
-    let ideal_x = anchor.x + (anchor.width - width) / 2;
-    let x = ideal_x.clamp(work.left, (work.right - width).max(work.left));
-
-    let below_y = anchor.y + anchor.height + gap;
-    let above_y = anchor.y - height - gap;
-    let y = if below_y + height <= work.bottom {
-        below_y
-    } else if above_y >= work.top {
-        above_y
-    } else {
-        (anchor.y + (anchor.height - height) / 2).clamp(work.top, (work.bottom - height).max(work.top))
-    };
-
-    PhysicalRect {
-        x,
-        y,
-        width,
-        height,
-    }
-}
-
 /// Computes physical window bounds for a centered window (e.g., Settings or Notes) clamped to `work`.
 pub fn centered_window_bounds(
     work: &MonitorWorkArea,
@@ -515,43 +441,6 @@ pub fn centered_window_bounds(
         .clamp(work.left, (work.right - width).max(work.left));
     let y = (work.top + (work.height() - height) / 2)
         .clamp(work.top, (work.bottom - height).max(work.top));
-    PhysicalRect {
-        x,
-        y,
-        width,
-        height,
-    }
-}
-
-/// Computes physical window bounds for a popup anchored near `anchor` (e.g. capture selection), clamped inside `work` (`P1-A1`).
-pub fn anchored_popup_bounds(
-    work: &MonitorWorkArea,
-    anchor: &PhysicalRect,
-    logical_width: i32,
-    logical_height: i32,
-) -> PhysicalRect {
-    let scale = work.dpi.max(96) as f64 / 96.0;
-    let width = ((logical_width as f64) * scale)
-        .round()
-        .clamp(1.0, work.width() as f64) as i32;
-    let height = ((logical_height as f64) * scale)
-        .round()
-        .clamp(1.0, work.height() as f64) as i32;
-    let gap = (10.0 * scale).round() as i32;
-
-    let ideal_x = anchor.x + (anchor.width - width) / 2;
-    let x = ideal_x.clamp(work.left, (work.right - width).max(work.left));
-
-    let below_y = anchor.y + anchor.height + gap;
-    let above_y = anchor.y - height - gap;
-    let y = if below_y + height <= work.bottom {
-        below_y
-    } else if above_y >= work.top {
-        above_y
-    } else {
-        (anchor.y + (anchor.height - height) / 2).clamp(work.top, (work.bottom - height).max(work.top))
-    };
-
     PhysicalRect {
         x,
         y,
