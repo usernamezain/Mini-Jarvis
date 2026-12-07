@@ -39,3 +39,10 @@
   - `src-tauri/crates/audio/src/lib.rs`: `play_pcm_24k_mono` with instant cancel support.
   - `src-tauri/src/main.rs` + `src/panel.html|ts` + `src/settings.html|ts`: `speak_text`, `stop_speaking`, `download_local_models`, `auto_speak_responses`, idle model unload.
 - Verified on Windows CI run `47658091016` (`cargo clippy -- -D warnings` clean, 17 unit tests passed, `tauri build --no-bundle` succeeded). Uploaded `mini-jarvis.exe` to `dev-latest`.
+
+## 2026-12-06 — STEP 2 (S1 Live Streaming Dictation)
+- Added `sherpa-onnx = "2.0.3"` (Apache-2.0) under `streaming-stt` feature in `crates/ai`, disabled `whisper-rs` (`stt`) in main binary to avoid MSVC `/MD` vs `/MT` CRT mismatch.
+- Implemented `StreamingCommitter` (stable 2-decode prefix commit, tail flush on endpoint/stop) + `StreamingSttEngine` (`csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17` int8) in `crates/ai/src/local_models.rs`.
+- Added `MicRecorder::take_new_16k_mono()` in `crates/audio/src/lib.rs` and `accurate_dictation_mode` in `crates/core/src/lib.rs` + `src/settings.html|ts`.
+- Updated `src/listening.html|css|ts` to display live decoded words, target app name, and `1st word <ms>` latency with zero `"transcribing"` wait state.
+- Verified on Windows CI run `47672839581` (`eae5a85`, `5m45s`, 18 unit tests passed, clippy clean). Uploaded `mini-jarvis.exe` to `dev-latest`.

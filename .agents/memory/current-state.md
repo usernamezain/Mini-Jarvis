@@ -1,5 +1,5 @@
-Milestone: S1 STEP 1 (Roadmap + Groq Removal + Diagnosis) | Status: GATE — WAITING FOR USER "next"
-Last action: Removed Groq across the entire application, appended S1/P1/M5-A6/A7/M8-A6/W1 lines to ROADMAP.md (23 added, 0 removed), diagnosed Whisper slowness on i5-7300U (2c/4t, Intel HD 620 CPU-only, incomplete ggml-base.en.part), verified sherpa-onnx Apache-2.0 single-runtime option. CI run 47669427983 green, dev-latest updated.
-Next action: Wait for user "next" (and decision on live-STT benchmark / dev recorder) before implementing STEP 2 (S1).
-Blockers: Local machine lacks cmake/cl.exe and user's 10 recorded voice phrases for live RTF/accuracy benchmarking.
+Milestone: S1 (STEP 2: Live Streaming Dictation) | Status: GATE — WAITING FOR USER "next"
+Last action: Implemented S1 live streaming dictation with sherpa-onnx 2.0.3 (Apache-2.0) Zipformer 20M int8, StreamingCommitter (never backspaces, flushes tail on stop), live listening window (live text + first-word latency ms, zero transcribing wait), and Accurate mode config toggle. CI run 47672839581 green (18 tests passed), dev-latest updated.
+Next action: Wait for user "next" (and live latency feedback) to begin STEP 3 (P1 Answer popup, Markdown rendering, loading & Pokey mascot states).
+Blockers: Live first-word latency and process-tree memory require user desktop run (first-run downloads ~23MB zipformer-en-20m models).
 Waiting on user: "next"

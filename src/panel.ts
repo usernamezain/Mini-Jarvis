@@ -40,6 +40,7 @@ interface PanelSnapshot {
 
 const segButtons = document.querySelectorAll<HTMLButtonElement>("#seg button");
 const segi = document.getElementById("segi") as HTMLElement | null;
+const popupRoot = document.getElementById("popup-root") as HTMLElement | null;
 const clearChatBtn = document.getElementById("clear-chat") as HTMLButtonElement | null;
 const closeBtn = document.getElementById("close-btn") as HTMLButtonElement | null;
 const chatView = document.getElementById("chat-view") as HTMLElement | null;
@@ -80,6 +81,112 @@ function syncActiveView(): void {
   if (resultView) resultView.hidden = !showResult;
 }
 
+function closeWithTransition(): void {
+  if (popupRoot) {
+    popupRoot.classList.add("closing");
+    window.setTimeout(() => {
+      void getCurrentWindow().close();
+    }, 200);
+  } else {
+    void getCurrentWindow().close();
+  }
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatInline(escaped: string): string {
+  return escaped
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+}
+
+function renderMarkdownSafe(raw: string): string {
+  const escaped = escapeHtml(raw);
+  const segments = escaped.split(/```(?:[a-zA-Z0-9_-]+)?\n?([\s\S]*?)```/g);
+  let html = "";
+  for (let i = 0; i < segments.length; i += 1) {
+    if (i % 2 === 1) {
+      html += `<pre><code>${segments[i].trim()}</code></pre>`;
+      continue;
+    }
+    const lines = segments[i].split(/\r?\n/);
+    let inUl = false;
+    let inOl = false;
+    const closeLists = () => {
+      if (inUl) {
+        html += "</ul>";
+        inUl = false;
+      }
+      if (inOl) {
+        html += "</ol>";
+        inOl = false;
+      }
+    };
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        closeLists();
+        continue;
+      }
+      const hMatch = /^#{1,6}\s+(.+)$/.exec(trimmed);
+      if (hMatch) {
+        closeLists();
+        html += `<h4>${formatInline(hMatch[1])}</h4>`;
+        continue;
+      }
+      const ulMatch = /^[-*]\s+(.+)$/.exec(trimmed);
+      if (ulMatch) {
+        if (inOl) {
+          html += "</ol>";
+          inOl = false;
+        }
+        if (!inUl) {
+          html += "<ul>";
+          inUl = true;
+        }
+        html += `<li>${formatInline(ulMatch[1])}</li>`;
+        continue;
+      }
+      const olMatch = /^\d+\.\s+(.+)$/.exec(trimmed);
+      if (olMatch) {
+        if (inUl) {
+          html += "</ul>";
+          inUl = false;
+        }
+        if (!inOl) {
+          html += "<ol>";
+          inOl = true;
+        }
+        html += `<li>${formatInline(olMatch[1])}</li>`;
+        continue;
+      }
+      closeLists();
+      html += `<p>${formatInline(trimmed)}</p>`;
+    }
+    closeLists();
+  }
+  return html;
+}
+
+function stripMarkdown(raw: string): string {
+  return raw
+    .replace(/```(?:[a-zA-Z0-9_-]+)?\n?([\s\S]*?)```/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^[-*]\s+/gm, "• ")
+    .trim();
+}
+
 function renderResultCard(): void {
   if (!resultView || !resOut || !resAction) return;
   syncActiveView();
@@ -87,11 +194,13 @@ function renderResultCard(): void {
   resAction.textContent = resultCard.action.toUpperCase();
 
   if (resultCard.streaming && !resultCard.text) {
-    resOut.innerHTML = '<i class="sk"></i><i class="sk" style="width:70%"></i>';
+    resOut.innerHTML =
+      '<div class="loading-box"><span class="dt"><i></i><i></i><i></i></span><span class="loading-lbl">Pokey is thinking...</span></div><div class="sk-bar"></div>';
   } else if (resultCard.error) {
     resOut.textContent = friendlyError(resultCard.error, resultCard.error_message);
   } else {
-    resOut.textContent = resultCard.text;
+    resOut.classList.add("md");
+    resOut.innerHTML = renderMarkdownSafe(resultCard.text);
   }
 }
 
@@ -118,7 +227,7 @@ function renderMessages(): void {
   if (messages.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = "Ask or tell Mini Jarvis what to do.";
+    empty.textContent = "Ask Pokey or tell Pokey what to do.";
     msgsEl.append(empty);
     return;
   }
@@ -131,11 +240,14 @@ function renderMessages(): void {
     if (m.role === "assistant" && streaming && isLast) {
       if (!m.text) {
         bubble.innerHTML =
-          '<div class="loading-box"><span class="dt"><i></i><i></i><i></i></span><span class="loading-lbl">Thinking...</span></div><div class="sk-bar"></div>';
+          '<div class="loading-box"><span class="dt"><i></i><i></i><i></i></span><span class="loading-lbl">Pokey is thinking...</span></div><div class="sk-bar"></div>';
       } else {
-        bubble.classList.add("cr");
-        bubble.textContent = m.text;
+        bubble.classList.add("cr", "md");
+        bubble.innerHTML = renderMarkdownSafe(m.text);
       }
+    } else if (m.role === "assistant") {
+      bubble.classList.add("md");
+      bubble.innerHTML = renderMarkdownSafe(m.text);
     } else {
       bubble.textContent = m.text;
     }
@@ -149,7 +261,7 @@ function renderMessages(): void {
       typeBtn.className = "ans-btn";
       typeBtn.textContent = "Type";
       typeBtn.onclick = () => {
-        void invoke("type_text", { text: m.text });
+        void invoke("type_text", { text: stripMarkdown(m.text) });
       };
 
       const copyBtn = document.createElement("button");
@@ -157,7 +269,7 @@ function renderMessages(): void {
       copyBtn.className = "ans-btn";
       copyBtn.textContent = "Copy";
       copyBtn.onclick = () => {
-        void invoke("copy_text", { text: m.text }).then(() => {
+        void invoke("copy_text", { text: stripMarkdown(m.text) }).then(() => {
           copyBtn.textContent = "Copied";
           setTimeout(() => {
             copyBtn.textContent = "Copy";
@@ -172,7 +284,7 @@ function renderMessages(): void {
       speakBtn.title = "Read aloud with Kokoro-82M";
       speakBtn.onclick = () => {
         speakBtn.textContent = "Speaking...";
-        void invoke("speak_text", { text: m.text })
+        void invoke("speak_text", { text: stripMarkdown(m.text) })
           .catch((err) => {
             speakBtn.title = String(err);
           })
@@ -260,9 +372,7 @@ clearChatBtn?.addEventListener("click", () => {
   });
 });
 
-closeBtn?.addEventListener("click", () => {
-  void getCurrentWindow().close();
-});
+closeBtn?.addEventListener("click", closeWithTransition);
 
 stopBtn?.addEventListener("click", () => {
   void invoke("cancel_chat_stream");
@@ -307,7 +417,7 @@ form?.addEventListener("submit", (e) => {
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    void getCurrentWindow().close();
+    closeWithTransition();
   }
 });
 
@@ -342,7 +452,7 @@ resBack?.addEventListener("click", () => {
 
 resCopy?.addEventListener("click", () => {
   if (!resultCard?.text) return;
-  void invoke("copy_text", { text: resultCard.text }).then(() => {
+  void invoke("copy_text", { text: stripMarkdown(resultCard.text) }).then(() => {
     const span = resCopy.querySelector("span");
     resCopy.classList.add("ok");
     if (span) span.textContent = "Copied";
@@ -355,14 +465,14 @@ resCopy?.addEventListener("click", () => {
 
 resType?.addEventListener("click", () => {
   if (!resultCard?.text) return;
-  void invoke("type_text", { text: resultCard.text }).catch((err) => {
+  void invoke("type_text", { text: stripMarkdown(resultCard.text) }).catch((err) => {
     if (resOut) resOut.textContent = `${resultCard?.text}\n\n[Type error: ${String(err)}]`;
   });
 });
 
 resSpeak?.addEventListener("click", () => {
   if (!resultCard?.text) return;
-  void invoke("speak_text", { text: resultCard.text }).catch((err) => {
+  void invoke("speak_text", { text: stripMarkdown(resultCard.text) }).catch((err) => {
     if (resOut) resOut.textContent = `${resultCard?.text}\n\n[Speak error: ${String(err)}]`;
   });
 });

@@ -16,10 +16,10 @@ use mini_jarvis_core::{
     save_config_to, set_api_key, shortcut_conflicts, AppConfig, DockEdge,
 };
 use mini_jarvis_os_control::{
-    apply_no_activate, capture_target_before_ui, capture_virtual_screen, centered_window_bounds,
-    crop_and_downscale_jpeg, encode_bmp_bytes, is_target_still_valid, mascot_window_bounds,
-    panel_window_bounds, primary_work_area, toast_window_bounds, type_into_window_with_delay,
-    CapturedScreen, CapturedTarget, FocusKind,
+    anchored_popup_bounds, apply_no_activate, capture_target_before_ui, capture_virtual_screen,
+    centered_window_bounds, crop_and_downscale_jpeg, encode_bmp_bytes, is_target_still_valid,
+    mascot_window_bounds, panel_window_bounds, primary_work_area, toast_window_bounds,
+    type_into_window_with_delay, CapturedScreen, CapturedTarget, FocusKind, PhysicalRect,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -310,22 +310,18 @@ fn open_or_focus_panel(app: &tauri::AppHandle, open_settings_flag: bool) -> Resu
     if open_settings_flag {
         return open_settings_window(app);
     }
+    open_popup_anchored(app, None, false)
+}
+
+fn open_popup_anchored(
+    app: &tauri::AppHandle,
+    anchor_opt: Option<PhysicalRect>,
+    non_activating: bool,
+) -> Result<(), String> {
     let state = app.state::<AppState>();
     let _ = capture_target_now(app);
     if let Ok(mut p) = state.panel.lock() {
         p.touch();
-    }
-
-    if let Some(panel) = app.get_webview_window("panel") {
-        let cfg = state
-            .config
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
-        position_panel(app, &cfg);
-        let _ = panel.show();
-        let _ = panel.set_focus();
-        return Ok(());
     }
 
     let work = primary_work_area();
@@ -334,26 +330,38 @@ fn open_or_focus_panel(app: &tauri::AppHandle, open_settings_flag: bool) -> Resu
         .lock()
         .map(|g| g.clone())
         .unwrap_or_default();
-    let mas = mascot_window_bounds(
-        &work,
-        cfg.dock_edge,
-        cfg.vertical_ratio,
-        MASCOT_LOGICAL_W,
-        MASCOT_LOGICAL_H,
-    );
-    let rect = panel_window_bounds(
-        &work,
-        &mas,
-        cfg.dock_edge,
-        PANEL_LOGICAL_W,
-        PANEL_LOGICAL_H,
-    );
+    let rect = match anchor_opt {
+        Some(anchor) => anchored_popup_bounds(&work, &anchor, PANEL_LOGICAL_W, PANEL_LOGICAL_H),
+        None => {
+            let mas = mascot_window_bounds(
+                &work,
+                cfg.dock_edge,
+                cfg.vertical_ratio,
+                MASCOT_LOGICAL_W,
+                MASCOT_LOGICAL_H,
+            );
+            panel_window_bounds(&work, &mas, cfg.dock_edge, PANEL_LOGICAL_W, PANEL_LOGICAL_H)
+        }
+    };
+
+    if let Some(panel) = app.get_webview_window("panel") {
+        let _ = panel.set_size(PhysicalSize::new(rect.width as u32, rect.height as u32));
+        let _ = panel.set_position(PhysicalPosition::new(rect.x, rect.y));
+        let _ = panel.show();
+        if non_activating {
+            apply_no_activate_window(&panel);
+        } else {
+            let _ = panel.set_focus();
+        }
+        return Ok(());
+    }
+
     let scale = work.dpi.max(96) as f64 / 96.0;
     let logical_x = rect.x as f64 / scale;
     let logical_y = rect.y as f64 / scale;
 
-    WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
-        .title("Mini Jarvis Ask")
+    let mut builder = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
+        .title("Pokey")
         .inner_size(PANEL_LOGICAL_W as f64, PANEL_LOGICAL_H as f64)
         .position(logical_x, logical_y)
         .visible(true)
@@ -361,10 +369,14 @@ fn open_or_focus_panel(app: &tauri::AppHandle, open_settings_flag: bool) -> Resu
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
-        .resizable(false)
-        .build()
-        .map_err(|e| e.to_string())?;
-
+        .resizable(false);
+    if non_activating {
+        builder = builder.focusable(false).focused(false);
+    }
+    let win = builder.build().map_err(|e| e.to_string())?;
+    if non_activating {
+        apply_no_activate_window(&win);
+    }
     Ok(())
 }
 
@@ -1659,7 +1671,7 @@ async fn submit_region_action(
     action: VisionAction,
     prompt: Option<String>,
 ) -> Result<(), String> {
-    let jpeg = {
+    let (jpeg, anchor_rect) = {
         let state = app.state::<AppState>();
         let screen_opt = state
             .captured_screen
@@ -1670,7 +1682,14 @@ async fn submit_region_action(
             *bmp = None;
         }
         let screen = screen_opt.ok_or_else(|| "no captured screen available".to_string())?;
-        crop_and_downscale_jpeg(&screen, x, y, w, h, 1280).map_err(|e| e.to_string())?
+        let anchor = PhysicalRect {
+            x: screen.origin_x + x as i32,
+            y: screen.origin_y + y as i32,
+            width: w.max(1) as i32,
+            height: h.max(1) as i32,
+        };
+        let bytes = crop_and_downscale_jpeg(&screen, x, y, w, h, 1280).map_err(|e| e.to_string())?;
+        (bytes, anchor)
     };
 
     let action_label = match action {
@@ -1712,7 +1731,8 @@ async fn submit_region_action(
             let _ = ov.close();
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
-        let _ = open_or_focus_panel(&app_for_ui, false);
+        let _ = open_popup_anchored(&app_for_ui, Some(anchor_rect), true);
+        let _ = app_for_ui.emit_to("mascot", "mascot:state", "thinking");
         let _ = app_for_ui.emit_to(
             "panel",
             "panel:result-start",
@@ -1761,8 +1781,12 @@ async fn submit_region_action(
                     }
                 }
                 let _ = app_for_ui.emit_to("panel", "panel:result-done", ());
+                let _ = app_for_ui.emit_to("mascot", "mascot:state", "success");
+                tokio::time::sleep(Duration::from_millis(1400)).await;
+                let _ = app_for_ui.emit_to("mascot", "mascot:state", "idle");
             }
             Err(err) => {
+                let _ = app_for_ui.emit_to("mascot", "mascot:state", "error");
                 finish_result_error(&app_for_ui, &panel_state, err.kind(), err.to_string());
             }
         }
@@ -2001,6 +2025,7 @@ fn spawn_stream_task(
             }
         };
 
+        let _ = app.emit_to("mascot", "mascot:state", "thinking");
         let res = stream_chat(&transport, provider, &key, &turns, cancel_rx, |delta| {
             if let Ok(mut p) = panel_state.lock() {
                 p.touch();
@@ -2035,12 +2060,22 @@ fn spawn_stream_task(
                     .unwrap_or(false);
                 if auto_speak && !full_text.trim().is_empty() {
                     let app_tts = app.clone();
+                    let _ = app.emit_to("mascot", "mascot:state", "speaking");
                     tauri::async_runtime::spawn(async move {
                         let _ = speak_text_internal(&app_tts, full_text).await;
+                        let _ = app_tts.emit_to("mascot", "mascot:state", "idle");
+                    });
+                } else {
+                    let _ = app.emit_to("mascot", "mascot:state", "success");
+                    let app_idle = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(1400)).await;
+                        let _ = app_idle.emit_to("mascot", "mascot:state", "idle");
                     });
                 }
             }
             Err(err) => {
+                let _ = app.emit_to("mascot", "mascot:state", "error");
                 finish_with_error(
                     &app,
                     &panel_state,
@@ -2159,7 +2194,7 @@ fn spawn_idle_panel_reaper(app: tauri::AppHandle) {
 }
 
 fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Ask Mini Jarvis", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Ask Pokey", true, None::<&str>)?;
     let dictate = MenuItem::with_id(app, "dictate", "Dictate", true, None::<&str>)?;
     let notes = MenuItem::with_id(app, "notes", "Notes", true, None::<&str>)?;
     let capture = MenuItem::with_id(app, "capture", "Capture region", true, None::<&str>)?;
@@ -2189,7 +2224,7 @@ fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
     let mute_item = mute.clone();
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
-        .tooltip("Mini Jarvis")
+        .tooltip("Pokey")
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "open" => toggle_mascot_and_panel(app),

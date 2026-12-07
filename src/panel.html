@@ -4,17 +4,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Mini Jarvis Ask</title>
+  <title>Pokey</title>
   <link rel="stylesheet" href="./panel.css" />
 </head>
 
 <body>
-  <main class="col">
-    <header class="top">
-      <div class="seg" id="seg">
-        <i id="segi"></i>
-        <button type="button" data-provider="gemini" class="on">Gemini</button>
-        <button type="button" data-provider="groq">Groq</button>
+  <main class="col" id="popup-root">
+    <header class="top" data-tauri-drag-region>
+      <div class="seg" id="seg" data-tauri-drag-region style="grid-template-columns:1fr;padding:3px 10px;">
+        <span style="font-size:12px;font-weight:600;color:var(--ac2);">Pokey</span>
       </div>
       <button id="clear-chat" class="b ib" type="button" title="Clear" aria-label="Clear">
         <svg class="i" viewBox="0 0 24 24">
@@ -31,7 +29,7 @@
     <section id="chat-view" class="view">
       <div id="msgs" class="msgs"></div>
       <form id="prompt-form" class="inp">
-        <input id="q" class="in" type="text" placeholder="Ask anything..." autocomplete="off" />
+        <input id="q" class="in" type="text" placeholder="Ask Pokey anything..." autocomplete="off" />
         <button id="stop-btn" class="b w ib" type="button" hidden title="Cancel stream" aria-label="Cancel">
           <svg class="i" viewBox="0 0 24 24">
             <path d="M6 6l12 12M18 6L6 18" />
