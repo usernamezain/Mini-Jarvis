@@ -46,3 +46,11 @@
 - Added `MicRecorder::take_new_16k_mono()` in `crates/audio/src/lib.rs` and `accurate_dictation_mode` in `crates/core/src/lib.rs` + `src/settings.html|ts`.
 - Updated `src/listening.html|css|ts` to display live decoded words, target app name, and `1st word <ms>` latency with zero `"transcribing"` wait state.
 - Verified on Windows CI run `47672839581` (`eae5a85`, `5m45s`, 18 unit tests passed, clippy clean). Uploaded `mini-jarvis.exe` to `dev-latest`.
+
+## 2026-12-07 — STEP 3 (P1 Answer Popup, Markdown & Pokey Mascot States)
+- `src-tauri/crates/os_control/src/lib.rs`: added `anchored_popup_bounds()` + unit test clamping capture-anchored popups inside monitor work area.
+- `src-tauri/crates/ai/src/lib.rs`: added `POKEY_SYSTEM_PROMPT` (`system_instruction` in Gemini requests) and completed Groq removal in `ai` tests.
+- `src/mascot.ts|css`: added `"mascot:state"` (`idle`, `hover`, `listening`, `thinking`, `speaking`, `success`, `error`) using CSS `transform` and `opacity` only (`1.2s` eye-scan + ring pulse for `thinking`).
+- `src/panel.html|css|ts`: draggable header (`data-tauri-drag-region`), `380ms` spring pop-in + `200ms` reverse close, `renderMarkdownSafe()` (escape-first, headings/lists/code/bold/italic so `##` never shows), `stripMarkdown()` for Copy/Type, and `Pokey` naming.
+- `src-tauri/src/main.rs`: capture answers anchor near selected region (`non_activating`), mascot states emitted on chat/vision/TTS lifecycle, tray updated to `Pokey`.
+- Verified on Windows CI run `47781845656` (`7d11478`, `14m20s`, 18 unit tests passed, clippy clean). Uploaded `mini-jarvis.exe` to `dev-latest`.

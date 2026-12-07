@@ -26,6 +26,7 @@ export default defineConfig({
         notes: resolve(__dirname, "src/notes.html"),
         overlay: resolve(__dirname, "src/overlay.html"),
         toast: resolve(__dirname, "src/toast.html"),
+        confirm: resolve(__dirname, "src/confirm.html"),
       },
     },
   },

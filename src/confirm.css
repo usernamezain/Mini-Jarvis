@@ -1,0 +1,118 @@
+:root {
+  --bg: #0a0a0d;
+  --s1: #131318;
+  --s2: #1c1c23;
+  --ln: #2b2b34;
+  --tx: #ececf2;
+  --mu: #8d8d9b;
+  --ac: #8fa6ff;
+  --wr: #ff8a7a;
+  --r: 12px;
+  --rs: 10px;
+  --sp: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  color: var(--tx);
+  font: 13px/1.45 "Segoe UI", Inter, system-ui, sans-serif;
+  user-select: none;
+}
+
+body {
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.confirm-card {
+  width: 100%;
+  background: rgba(19, 19, 24, 0.97);
+  border: 1px solid var(--ln);
+  border-radius: var(--r);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  animation: pop-in 260ms var(--sp) both;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--wr);
+}
+
+.confirm-head h1 {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.confirm-desc {
+  font-size: 12px;
+  color: var(--mu);
+}
+
+.allow-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--tx);
+  cursor: pointer;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.btn-cancel,
+.btn-danger {
+  border-radius: var(--rs);
+  padding: 6px 12px;
+  font: 12px/1.2 "Segoe UI", Inter, system-ui, sans-serif;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-cancel {
+  border: 1px solid var(--ln);
+  background: var(--s2);
+  color: var(--tx);
+}
+
+.btn-danger {
+  border: 1px solid rgba(255, 138, 122, 0.55);
+  background: rgba(255, 138, 122, 0.18);
+  color: var(--wr);
+}

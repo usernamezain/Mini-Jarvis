@@ -1,5 +1,7 @@
 //! Windows OS integration: monitor/DPI geometry, screen capture, typing injection, and app control.
 
+pub mod app_control;
+
 use image::imageops::FilterType;
 use image::{ImageFormat, RgbaImage};
 use mini_jarvis_core::DockEdge;
@@ -54,6 +56,8 @@ pub enum OsControlError {
     SelfTarget,
     #[error("no external target window is focused")]
     NoTarget,
+    #[error("protected system or security app cannot be closed: {0}")]
+    ProtectedTarget(String),
     #[error("typing cancelled")]
     Cancelled,
 }

@@ -15,6 +15,10 @@ use mini_jarvis_core::{
     app_data_dir, config_path, get_api_key, has_api_key, load_config_from, models_dir,
     save_config_to, set_api_key, shortcut_conflicts, AppConfig, DockEdge,
 };
+use mini_jarvis_os_control::app_control::{
+    close_app_graceful, index_installed_apps, open_app_by_name, resolve_close_target, InstalledApp,
+    OpenAppOutcome,
+};
 use mini_jarvis_os_control::{
     anchored_popup_bounds, apply_no_activate, capture_target_before_ui, capture_virtual_screen,
     centered_window_bounds, crop_and_downscale_jpeg, encode_bmp_bytes, is_target_still_valid,
@@ -169,6 +173,12 @@ struct AppState {
     kokoro_engine: Arc<Mutex<Option<KokoroTtsEngine>>>,
     kokoro_last_used: Arc<Mutex<Instant>>,
     tts_cancel: Arc<AtomicBool>,
+    pending_close_app: Mutex<Option<String>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ConfirmCloseInfo {
+    app_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1423,6 +1433,185 @@ async fn download_local_models(state: tauri::State<'_, AppState>) -> Result<(), 
 }
 
 #[tauri::command]
+fn list_installed_apps() -> Vec<InstalledApp> {
+    index_installed_apps()
+}
+
+fn open_app_internal(app: &tauri::AppHandle, query: &str) -> Result<OpenAppOutcome, String> {
+    let q = query.trim().to_ascii_lowercase();
+    if q == "new note" || q == "note" || q == "notes" || q == "open notes" || q == "pokey notes" {
+        open_notes_with_text(app, None)?;
+        return Ok(OpenAppOutcome::Launched {
+            name: "Pokey Notes".to_string(),
+            target: "notes".to_string(),
+        });
+    }
+    let res = open_app_by_name(query).map_err(|e| e.to_string())?;
+    match &res {
+        OpenAppOutcome::FocusedExisting { .. } | OpenAppOutcome::Launched { .. } => {
+            let _ = app.emit_to("mascot", "mascot:state", "success");
+            let app_h = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+                let _ = app_h.emit_to("mascot", "mascot:state", "idle");
+            });
+        }
+        _ => {}
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+fn open_app(app: tauri::AppHandle, query: String) -> Result<OpenAppOutcome, String> {
+    open_app_internal(&app, &query)
+}
+
+fn open_confirm_close_window(app: &tauri::AppHandle, proc_name: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if let Ok(mut slot) = state.pending_close_app.lock() {
+        *slot = Some(proc_name);
+    }
+    if let Some(w) = app.get_webview_window("confirm") {
+        let _ = w.show();
+        apply_no_activate_window(&w);
+        return Ok(());
+    }
+    let cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+    let work = primary_work_area();
+    let mas = mascot_window_bounds(
+        &work,
+        cfg.dock_edge,
+        cfg.vertical_ratio,
+        MASCOT_LOGICAL_W,
+        MASCOT_LOGICAL_H,
+    );
+    let rect = panel_window_bounds(&work, &mas, cfg.dock_edge, 280, 146);
+    let scale = work.dpi.max(96) as f64 / 96.0;
+    let win = WebviewWindowBuilder::new(app, "confirm", WebviewUrl::App("confirm.html".into()))
+        .title("Confirm Close")
+        .inner_size(280.0, 146.0)
+        .position(rect.x as f64 / scale, rect.y as f64 / scale)
+        .visible(true)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focusable(false)
+        .focused(false)
+        .resizable(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    apply_no_activate_window(&win);
+    Ok(())
+}
+
+fn request_close_app_internal(
+    app: &tauri::AppHandle,
+    query: &str,
+    voice_triggered: bool,
+) -> Result<String, String> {
+    let matches = resolve_close_target(query).map_err(|e| e.to_string())?;
+    let proc_name = matches[0].process_name.clone();
+    let proc_lower = proc_name.to_ascii_lowercase();
+    let state = app.state::<AppState>();
+    let always_allowed = state
+        .config
+        .lock()
+        .map(|c| {
+            c.auto_close_allowed_apps
+                .iter()
+                .any(|a| a == &proc_lower || a == proc_lower.strip_suffix(".exe").unwrap_or(&proc_lower))
+        })
+        .unwrap_or(false);
+
+    if voice_triggered && !always_allowed {
+        open_confirm_close_window(app, proc_name.clone())?;
+        return Ok(format!("confirm_required:{proc_name}"));
+    }
+
+    let closed = close_app_graceful(&proc_name).map_err(|e| e.to_string())?;
+    let _ = app.emit_to("mascot", "mascot:state", "success");
+    let app_h = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        let _ = app_h.emit_to("mascot", "mascot:state", "idle");
+    });
+    Ok(format!(
+        "Closed {} ({} window(s))",
+        closed.process_name, closed.windows_signaled
+    ))
+}
+
+#[tauri::command]
+fn request_close_app(
+    app: tauri::AppHandle,
+    query: String,
+    voice_triggered: bool,
+) -> Result<String, String> {
+    request_close_app_internal(&app, &query, voice_triggered)
+}
+
+#[tauri::command]
+fn confirm_ready(state: tauri::State<'_, AppState>) -> Option<ConfirmCloseInfo> {
+    state
+        .pending_close_app
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .map(|app_name| ConfirmCloseInfo { app_name })
+}
+
+#[tauri::command]
+fn confirm_close_app(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    always_allow: bool,
+) -> Result<String, String> {
+    if let Some(w) = app.get_webview_window("confirm") {
+        let _ = w.close();
+    }
+    let target = state
+        .pending_close_app
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+        .ok_or_else(|| "no pending close target".to_string())?;
+
+    if always_allow
+        && let Ok(mut guard) = state.config.lock()
+    {
+        let lower = target.to_ascii_lowercase();
+        if !guard.auto_close_allowed_apps.contains(&lower) {
+            guard.auto_close_allowed_apps.push(lower);
+        }
+        *guard = guard.clone().sanitized();
+        let _ = save_config_to(&config_path(), &guard);
+    }
+
+    let closed = close_app_graceful(&target).map_err(|e| e.to_string())?;
+    let _ = app.emit_to("mascot", "mascot:state", "success");
+    let app_h = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        let _ = app_h.emit_to("mascot", "mascot:state", "idle");
+    });
+    Ok(format!(
+        "Closed {} ({} window(s))",
+        closed.process_name, closed.windows_signaled
+    ))
+}
+
+#[tauri::command]
+fn cancel_close_app(app: tauri::AppHandle, state: tauri::State<'_, AppState>) {
+    if let Ok(mut g) = state.pending_close_app.lock() {
+        *g = None;
+    }
+    if let Some(w) = app.get_webview_window("confirm") {
+        let _ = w.close();
+    }
+}
+
+#[tauri::command]
 fn panel_ready(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> bool {
     let cfg = state
         .config
@@ -2318,6 +2507,7 @@ fn main() {
             kokoro_engine: Arc::new(Mutex::new(None)),
             kokoro_last_used: Arc::new(Mutex::new(Instant::now())),
             tts_cancel: Arc::new(AtomicBool::new(false)),
+            pending_close_app: Mutex::new(None),
         })
         .register_uri_scheme_protocol("capture", |ctx, _req| {
             let state = ctx.app_handle().state::<AppState>();
@@ -2446,6 +2636,12 @@ fn main() {
             speak_text,
             stop_speaking,
             download_local_models,
+            list_installed_apps,
+            open_app,
+            request_close_app,
+            confirm_ready,
+            confirm_close_app,
+            cancel_close_app,
             panel_ready,
             set_dock_config,
             toggle_panel,

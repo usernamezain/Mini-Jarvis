@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Confirm Close</title>
+    <link rel="stylesheet" href="./confirm.css" />
+  </head>
+  <body>
+    <main class="confirm-card" role="dialog" aria-labelledby="confirm-title">
+      <div class="confirm-head">
+        <span class="dot" aria-hidden="true"></span>
+        <h1 id="confirm-title">Close app?</h1>
+      </div>
+      <p class="confirm-desc" id="confirm-desc">Send a graceful close signal to this app?</p>
+      <label class="allow-row">
+        <input id="always-allow" type="checkbox" />
+        <span id="always-label">Always allow closing this app</span>
+      </label>
+      <div class="confirm-actions">
+        <button class="btn-cancel" id="cancel-btn" type="button">Cancel</button>
+        <button class="btn-danger" id="confirm-btn" type="button">Close</button>
+      </div>
+    </main>
+    <script type="module" src="./confirm.ts"></script>
+  </body>
+</html>

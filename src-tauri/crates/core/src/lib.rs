@@ -44,6 +44,7 @@ pub struct AppConfig {
     pub do_hotkey: String,
     pub capture_hotkey: String,
     pub app_allow_list: Vec<String>,
+    pub auto_close_allowed_apps: Vec<String>,
     pub theme: String,
     pub typing_delay_ms: u64,
     pub accurate_dictation_mode: bool,
@@ -68,6 +69,7 @@ impl Default for AppConfig {
             do_hotkey: "CommandOrControl+Shift+K".to_string(),
             capture_hotkey: "CommandOrControl+Shift+S".to_string(),
             app_allow_list: Vec::new(),
+            auto_close_allowed_apps: Vec::new(),
             theme: "dark".to_string(),
             typing_delay_ms: 18,
             accurate_dictation_mode: false,
@@ -108,6 +110,12 @@ impl AppConfig {
             .app_allow_list
             .into_iter()
             .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        self.auto_close_allowed_apps = self
+            .auto_close_allowed_apps
+            .into_iter()
+            .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty())
             .collect();
         if self.theme != "dark" && self.theme != "midnight" && self.theme != "oled" {
