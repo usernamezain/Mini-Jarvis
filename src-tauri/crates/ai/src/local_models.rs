@@ -118,9 +118,19 @@ pub fn check_local_models(models_dir: &Path, voice: &str) -> LocalModelsStatus {
     }
 }
 
-/// Downloads `url` to `dest` atomically via a `.part` file if `dest` does not exist.
-pub async fn download_file_if_missing(url: &str, dest: &Path) -> Result<(), AiError> {
+/// Downloads `url` to `dest` atomically via a `.part` file if `dest` does not exist,
+/// reporting `(bytes_received, total_bytes)` progress.
+pub async fn download_file_with_progress<F>(
+    url: &str,
+    dest: &Path,
+    mut on_progress: F,
+) -> Result<(), AiError>
+where
+    F: FnMut(u64, Option<u64>),
+{
     if dest.is_file() {
+        let len = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(1);
+        on_progress(len, Some(len));
         return Ok(());
     }
     if let Some(parent) = dest.parent() {
@@ -146,20 +156,35 @@ pub async fn download_file_if_missing(url: &str, dest: &Path) -> Result<(), AiEr
             resp.status().as_u16()
         )));
     }
+    let total = resp.content_length();
     use futures_util::StreamExt;
     use std::io::Write;
     let mut file = std::fs::File::create(&part).map_err(|e| AiError::Provider(e.to_string()))?;
     let mut stream = resp.bytes_stream();
+    let mut received: u64 = 0;
+    let mut last_emit: u64 = 0;
+    on_progress(0, total);
     while let Some(chunk) = stream.next().await {
         let bytes = chunk.map_err(|e| AiError::Provider(e.to_string()))?;
         file.write_all(&bytes)
             .map_err(|e| AiError::Provider(e.to_string()))?;
+        received = received.saturating_add(bytes.len() as u64);
+        if received.saturating_sub(last_emit) >= 65_536 || total.is_some_and(|t| received >= t) {
+            last_emit = received;
+            on_progress(received, total);
+        }
     }
+    on_progress(received, total.or(Some(received)));
     file.flush()
         .map_err(|e| AiError::Provider(e.to_string()))?;
     drop(file);
     std::fs::rename(&part, dest).map_err(|e| AiError::Provider(e.to_string()))?;
     Ok(())
+}
+
+/// Downloads `url` to `dest` atomically via a `.part` file if `dest` does not exist.
+pub async fn download_file_if_missing(url: &str, dest: &Path) -> Result<(), AiError> {
+    download_file_with_progress(url, dest, |_, _| {}).await
 }
 
 /// Splits long text into natural sentence chunks for low-latency Kokoro synthesis.

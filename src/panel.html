@@ -17,11 +17,6 @@
         <b data-tauri-drag-region>Pokey</b>
         <em id="panel-status" data-tauri-drag-region></em>
       </div>
-      <button id="clear-chat" class="b ib" type="button" title="Clear" aria-label="Clear">
-        <svg class="i" viewBox="0 0 24 24">
-          <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
-        </svg>
-      </button>
       <button id="close-btn" class="b ib" type="button" data-m="x" title="Close (Esc)" aria-label="Close">
         <svg class="i" viewBox="0 0 24 24">
           <path d="M6 6l12 12M18 6L6 18" />
@@ -32,17 +27,7 @@
     <section id="chat-view" class="view">
       <div id="msgs" class="msgs"></div>
       <form id="prompt-form" class="inp">
-        <input id="q" class="in" type="text" placeholder="Ask Pokey anything..." autocomplete="off" />
-        <button id="stop-btn" class="b w ib" type="button" hidden title="Cancel stream" aria-label="Cancel">
-          <svg class="i" viewBox="0 0 24 24">
-            <path d="M6 6l12 12M18 6L6 18" />
-          </svg>
-        </button>
-        <button id="snd" class="b p ib" type="submit" data-m="send" title="Send" aria-label="Send">
-          <svg class="i" viewBox="0 0 24 24">
-            <path d="M5 12h14M13 6l6 6-6 6" />
-          </svg>
-        </button>
+        <input id="q" class="in" type="text" placeholder="Ask Pokey anything... (Enter)" autocomplete="off" />
       </form>
     </section>
 

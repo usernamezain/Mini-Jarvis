@@ -38,10 +38,7 @@ interface PanelSnapshot {
   result: ResultCardSnapshot | null;
 }
 
-const segButtons = document.querySelectorAll<HTMLButtonElement>("#seg button");
-const segi = document.getElementById("segi") as HTMLElement | null;
 const popupRoot = document.getElementById("popup-root") as HTMLElement | null;
-const clearChatBtn = document.getElementById("clear-chat") as HTMLButtonElement | null;
 const closeBtn = document.getElementById("close-btn") as HTMLButtonElement | null;
 const chatView = document.getElementById("chat-view") as HTMLElement | null;
 const resultView = document.getElementById("result-view") as HTMLElement | null;
@@ -54,8 +51,6 @@ const resSpeak = document.getElementById("res-speak") as HTMLButtonElement | nul
 const msgsEl = document.getElementById("msgs") as HTMLDivElement | null;
 const form = document.getElementById("prompt-form") as HTMLFormElement | null;
 const input = document.getElementById("q") as HTMLInputElement | null;
-const sendBtn = document.getElementById("snd") as HTMLButtonElement | null;
-const stopBtn = document.getElementById("stop-btn") as HTMLButtonElement | null;
 
 let streaming = false;
 let messages: ChatMessage[] = [];
@@ -83,23 +78,22 @@ function setPopupMode(mode: "ask" | "do"): void {
   if (input) {
     input.placeholder =
       mode === "do"
-        ? "Tell Pokey what to do (open/close app, write email)..."
-        : "Ask Pokey anything...";
+        ? "Tell Pokey what to do... (Enter)"
+        : "Ask Pokey anything... (Enter)";
   }
 }
 
-function setProviderUi(provider: Provider): void {
-  const idx = provider === "groq" ? 1 : 0;
-  if (segi) segi.style.transform = `translateX(${idx * 100}%)`;
-  segButtons.forEach((btn) => {
-    btn.classList.toggle("on", btn.dataset.provider === provider);
-  });
-}
+function setProviderUi(_provider: Provider): void {}
 
 function setStreamingUi(isStreaming: boolean): void {
   streaming = isStreaming;
-  if (sendBtn) sendBtn.hidden = isStreaming;
-  if (stopBtn) stopBtn.hidden = !isStreaming;
+  if (input) {
+    input.placeholder = isStreaming
+      ? "Pokey is answering... (Esc to stop)"
+      : popupMode === "do"
+        ? "Tell Pokey what to do... (Enter)"
+        : "Ask Pokey anything... (Enter)";
+  }
 }
 
 function syncActiveView(): void {
@@ -291,14 +285,6 @@ function renderMessages(): void {
       const actions = document.createElement("div");
       actions.className = "ans-actions";
 
-      const typeBtn = document.createElement("button");
-      typeBtn.type = "button";
-      typeBtn.className = "ans-btn";
-      typeBtn.textContent = "Type";
-      typeBtn.onclick = () => {
-        void invoke("type_text", { text: stripMarkdown(m.text) });
-      };
-
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
       copyBtn.className = "ans-btn";
@@ -312,23 +298,17 @@ function renderMessages(): void {
         });
       };
 
-      const speakBtn = document.createElement("button");
-      speakBtn.type = "button";
-      speakBtn.className = "ans-btn";
-      speakBtn.textContent = "Speak";
-      speakBtn.title = "Read aloud with Kokoro-82M";
-      speakBtn.onclick = () => {
-        speakBtn.textContent = "Speaking...";
-        void invoke("speak_text", { text: stripMarkdown(m.text) })
-          .catch((err) => {
-            speakBtn.title = String(err);
-          })
-          .finally(() => {
-            speakBtn.textContent = "Speak";
-          });
-      };
-
-      actions.append(typeBtn, copyBtn, speakBtn);
+      actions.append(copyBtn);
+      if (popupMode === "do") {
+        const typeBtn = document.createElement("button");
+        typeBtn.type = "button";
+        typeBtn.className = "ans-btn";
+        typeBtn.textContent = "Type";
+        typeBtn.onclick = () => {
+          void invoke("type_text", { text: stripMarkdown(m.text) });
+        };
+        actions.append(typeBtn);
+      }
       bubble.append(actions);
     }
 
@@ -391,27 +371,7 @@ async function rehydrate(): Promise<void> {
   if (resultCard) renderResultCard();
 }
 
-segButtons.forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const provider = btn.dataset.provider === "groq" ? "groq" : "gemini";
-    setProviderUi(provider);
-    void invoke("set_provider", { provider });
-  });
-});
-
-clearChatBtn?.addEventListener("click", () => {
-  void invoke("clear_chat").then(() => {
-    messages = [];
-    setStreamingUi(false);
-    renderMessages();
-  });
-});
-
 closeBtn?.addEventListener("click", closeWithTransition);
-
-stopBtn?.addEventListener("click", () => {
-  void invoke("cancel_chat_stream");
-});
 
 form?.addEventListener("submit", (e) => {
   e.preventDefault();

@@ -22,6 +22,10 @@
   margin: 0;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   width: 100%;
@@ -418,40 +422,28 @@ body {
 .view {
   flex: 1;
   min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 
 .msgs {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 14px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--ln) transparent;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 .msgs::-webkit-scrollbar,
+.out::-webkit-scrollbar,
+.rs::-webkit-scrollbar,
 .st::-webkit-scrollbar {
-  width: 6px;
-}
-
-.msgs::-webkit-scrollbar-track,
-.st::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.msgs::-webkit-scrollbar-thumb,
-.st::-webkit-scrollbar-thumb {
-  background: var(--ln);
-  border-radius: 6px;
-}
-
-.msgs::-webkit-scrollbar-thumb:hover,
-.st::-webkit-scrollbar-thumb:hover {
-  background: var(--ac);
+  display: none;
 }
 
 .empty {
@@ -549,9 +541,10 @@ body {
 }
 
 .inp {
+  flex-shrink: 0;
   display: flex;
   gap: 8px;
-  padding: 12px;
+  padding: 10px 12px;
   border-top: 1px solid var(--ln);
 }
 
@@ -662,26 +655,31 @@ input:checked + .sw::after {
 
 .rs {
   flex: 1;
-  padding: 18px;
+  min-height: 0;
+  padding: 14px;
   display: flex;
   flex-direction: column;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 .lg {
+  flex-shrink: 0;
   display: flex;
   gap: 8px;
   align-items: center;
   color: var(--mu);
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .out {
   flex: 1;
-  min-height: 76px;
-  padding: 14px 0;
-  font-size: 15px;
-  line-height: 1.55;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding: 6px 0;
+  font-size: 13.5px;
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
 }

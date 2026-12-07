@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 interface SettingsState {
   active_provider: "gemini";
@@ -131,11 +132,43 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+const dlProgress = document.getElementById("dl-progress") as HTMLDivElement | null;
+const dlFill = document.getElementById("dl-fill") as HTMLDivElement | null;
+const dlLabel = document.getElementById("dl-label") as HTMLSpanElement | null;
+
+interface ModelDownloadProgress {
+  label: string;
+  downloaded: number;
+  total: number | null;
+  step: number;
+  total_steps: number;
+}
+
+void listen<ModelDownloadProgress>("models:download-progress", (e) => {
+  const p = e.payload;
+  if (dlProgress) dlProgress.hidden = false;
+  const dlMb = (p.downloaded / (1024 * 1024)).toFixed(1);
+  if (p.total && p.total > 0) {
+    const pct = Math.min(100, Math.round((p.downloaded / p.total) * 100));
+    const totMb = (p.total / (1024 * 1024)).toFixed(1);
+    if (dlFill) dlFill.style.width = `${pct}%`;
+    if (dlLabel) dlLabel.textContent = `[${p.step}/${p.total_steps}] ${p.label}: ${dlMb} / ${totMb} MB (${pct}%)`;
+  } else {
+    if (dlFill) dlFill.style.width = "35%";
+    if (dlLabel) dlLabel.textContent = `[${p.step}/${p.total_steps}] ${p.label}: ${dlMb} MB`;
+  }
+});
+
 document.getElementById("download-models-btn")?.addEventListener("click", async () => {
-  modelsStatus.textContent = "Downloading Whisper + Kokoro...";
+  modelsStatus.textContent = "Downloading...";
   modelsStatus.className = "status-msg";
+  if (dlProgress) dlProgress.hidden = false;
+  if (dlFill) dlFill.style.width = "0%";
+  if (dlLabel) dlLabel.textContent = "Starting downloads...";
   try {
     await invoke("download_local_models");
+    if (dlFill) dlFill.style.width = "100%";
+    if (dlLabel) dlLabel.textContent = "All local models downloaded";
     modelsStatus.textContent = "Models ready";
     modelsStatus.className = "status-msg ok";
   } catch (err) {
