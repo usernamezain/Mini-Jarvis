@@ -62,5 +62,4 @@ tauri-plugin-single-instance = "2"
 [profile.release]
 opt-level = "s"
 lto = false
-panic = "abort"
 strip = true

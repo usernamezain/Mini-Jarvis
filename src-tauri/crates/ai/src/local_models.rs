@@ -96,30 +96,45 @@ pub fn parakeet_model_dir(models_dir: &Path) -> PathBuf {
     models_dir.join(PARAKEET_DIR_NAME)
 }
 
-/// Downloads and extracts `onnxruntime.dll` (Microsoft.ML.OnnxRuntime 1.32.0 win-x64) if missing.
-pub async fn ensure_onnxruntime_dll(models_dir: &Path) -> Result<PathBuf, AiError> {
+/// Downloads and extracts `onnxruntime.dll` (Microsoft.ML.OnnxRuntime 1.32.0 win-x64) if missing, reporting progress.
+pub async fn ensure_onnxruntime_dll_with_progress<F>(
+    models_dir: &Path,
+    on_progress: F,
+) -> Result<PathBuf, AiError>
+where
+    F: FnMut(u64, Option<u64>),
+{
     let dll = models_dir.join(ONNXRUNTIME_DLL_FILE);
     if dll.is_file() {
+        let len = std::fs::metadata(&dll).map(|m| m.len()).unwrap_or(1);
+        let mut cb = on_progress;
+        cb(len, Some(len));
         return Ok(dll);
     }
     let tmp_zip = models_dir.join("ort.nupkg.zip");
     let tmp_dir = models_dir.join("_ort_extract");
-    download_file_if_missing(ONNXRUNTIME_NUPKG_URL, &tmp_zip).await?;
+    download_file_with_progress(ONNXRUNTIME_NUPKG_URL, &tmp_zip, on_progress).await?;
     let zip_clone = tmp_zip.clone();
     let dir_clone = tmp_dir.clone();
     let dll_clone = dll.clone();
     tokio::task::spawn_blocking(move || -> Result<(), AiError> {
         let _ = std::fs::remove_dir_all(&dir_clone);
-        let status = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                &format!(
-                    "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
-                    zip_clone.display().to_string().replace('\'', "''"),
-                    dir_clone.display().to_string().replace('\'', "''")
-                ),
-            ])
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-Command",
+            &format!(
+                "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
+                zip_clone.display().to_string().replace('\'', "''"),
+                dir_clone.display().to_string().replace('\'', "''")
+            ),
+        ]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let status = cmd
             .status()
             .map_err(|e| AiError::Provider(format!("extract onnxruntime.dll failed: {e}")))?;
         if !status.success() {
@@ -137,6 +152,11 @@ pub async fn ensure_onnxruntime_dll(models_dir: &Path) -> Result<PathBuf, AiErro
     .await
     .map_err(|e| AiError::Provider(e.to_string()))??;
     Ok(dll)
+}
+
+/// Downloads and extracts `onnxruntime.dll` (Microsoft.ML.OnnxRuntime 1.32.0 win-x64) if missing.
+pub async fn ensure_onnxruntime_dll(models_dir: &Path) -> Result<PathBuf, AiError> {
+    ensure_onnxruntime_dll_with_progress(models_dir, |_, _| {}).await
 }
 
 #[derive(Debug, Clone, Serialize)]

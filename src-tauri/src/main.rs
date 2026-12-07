@@ -3,7 +3,7 @@
 use mini_jarvis_ai::local_models::{
     delete_model_pack, download_file_if_missing, download_file_with_progress, ensure_kws_models,
     ensure_kws_models_with_progress, ensure_onnxruntime_dll,
-    ensure_parakeet_models_with_progress, ensure_streaming_stt_models, fetch_github_release_asset,
+    ensure_onnxruntime_dll_with_progress, ensure_parakeet_models_with_progress, ensure_streaming_stt_models, fetch_github_release_asset,
     kokoro_model_path, kokoro_voice_path, list_model_packs, parakeet_is_installed,
     split_sentences_for_tts, streaming_stt_dir, whisper_model_path,
     KokoroTtsEngine, ModelPackStatus, ParakeetOfflineEngine, StreamingCommitter,
@@ -1449,13 +1449,19 @@ fn menu_action(app: tauri::AppHandle, action: String) {
 }
 
 #[tauri::command]
-fn push_dictation_pcm(state: tauri::State<'_, AppState>, samples: Vec<f32>, rms: f32) {
+fn push_dictation_pcm(state: tauri::State<'_, AppState>, mut samples: Vec<f32>, rms: f32) {
+    let safe_rms = if rms.is_finite() { rms.clamp(0.0, 1.0) } else { 0.0 };
     state
         .dictation_web_rms
-        .store(rms.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        .store(safe_rms.to_bits(), Ordering::Relaxed);
     if !samples.is_empty()
         && let Ok(mut buf) = state.dictation_pcm_buf.lock()
     {
+        for s in &mut samples {
+            if !s.is_finite() {
+                *s = 0.0;
+            }
+        }
         buf.extend_from_slice(&samples);
     }
 }
@@ -1981,15 +1987,27 @@ async fn download_model_pack(
             .map_err(|e| e.to_string())?;
         }
         "kokoro" => {
-            ensure_onnxruntime_dll(&mdir)
-                .await
-                .map_err(|e| e.to_string())?;
+            let app_h = app.clone();
+            ensure_onnxruntime_dll_with_progress(&mdir, move |downloaded, total| {
+                let _ = app_h.emit_to(
+                    "settings",
+                    "models:download-progress",
+                    ModelDownloadProgress {
+                        label: "ONNX Runtime DLL".to_string(),
+                        downloaded,
+                        total,
+                        step: 1,
+                        total_steps: 3,
+                    },
+                );
+            })
+            .await
+            .map_err(|e| e.to_string())?;
             let voice_url = format!("{KOKORO_VOICE_BASE_URL}/{voice}.bin");
             let targets = [
                 ("Kokoro-82M INT8", KOKORO_MODEL_URL.to_string(), kokoro_model_path(&mdir)),
                 ("Kokoro Voice", voice_url, kokoro_voice_path(&mdir, &voice)),
             ];
-            let total_steps = targets.len();
             for (idx, (label, url, dest)) in targets.iter().enumerate() {
                 let app_h = app.clone();
                 let lbl = (*label).to_string();
@@ -2001,8 +2019,8 @@ async fn download_model_pack(
                             label: lbl.clone(),
                             downloaded,
                             total,
-                            step: idx + 1,
-                            total_steps,
+                            step: idx + 2,
+                            total_steps: 3,
                         },
                     );
                 })
@@ -3488,6 +3506,20 @@ fn matches_chord(shortcut: &tauri_plugin_global_shortcut::Shortcut, chord: &str)
 }
 
 fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        let log_path = app_data_dir().join("crash.log");
+        if let Some(p) = log_path.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        let line = format!("[panic] {info}\n");
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+        eprintln!("{line}");
+    }));
+
     let initial_cfg = load_config_from(&config_path()).unwrap_or_default();
     let initial_muted = initial_cfg.muted;
     let initial_provider = LlmProvider::from_str_lossy(&initial_cfg.active_provider);
