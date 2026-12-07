@@ -20,6 +20,43 @@ pub const STREAMING_ENCODER_FILE: &str = "encoder-epoch-99-avg-1.int8.onnx";
 pub const STREAMING_DECODER_FILE: &str = "decoder-epoch-99-avg-1.onnx";
 pub const STREAMING_JOINER_FILE: &str = "joiner-epoch-99-avg-1.int8.onnx";
 pub const STREAMING_TOKENS_FILE: &str = "tokens.txt";
+pub const KWS_DIR_NAME: &str = "kws-gigaspeech-3.3m";
+
+pub fn kws_model_dir(models_dir: &Path) -> PathBuf {
+    models_dir.join(KWS_DIR_NAME)
+}
+
+/// Greedily encodes a wake phrase into space-separated BPE tokens using `tokens.txt` (`W1`).
+pub fn compile_bpe_keyword(phrase: &str, tokens_content: &str) -> String {
+    let vocab: std::collections::HashSet<&str> = tokens_content
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    let mut out = Vec::new();
+    for word in phrase.to_ascii_uppercase().split_whitespace() {
+        let prefixed = format!("▁{word}");
+        let mut chars: Vec<char> = prefixed.chars().collect();
+        let mut idx = 0usize;
+        while idx < chars.len() {
+            let mut matched = None;
+            for end in (idx + 1..=chars.len()).rev() {
+                let cand: String = chars[idx..end].iter().collect();
+                if vocab.contains(cand.as_str()) {
+                    matched = Some((end, cand));
+                    break;
+                }
+            }
+            if let Some((next_idx, tok)) = matched {
+                out.push(tok);
+                idx = next_idx;
+            } else {
+                idx += 1;
+            }
+        }
+        let _ = &mut chars;
+    }
+    out.join(" ")
+}
 
 pub fn streaming_stt_dir(models_dir: &Path) -> PathBuf {
     models_dir.join("zipformer-en-20m")
@@ -520,9 +557,90 @@ impl StreamingSttEngine {
     }
 }
 
+/// Local open-vocabulary keyword spotter for `"Hey Pokey"` (`W1-A1`, `W1-A2`).
+pub struct WakeWordEngine {
+    #[cfg(feature = "streaming-stt")]
+    kws: sherpa_onnx::KeywordSpotter,
+}
+
+impl WakeWordEngine {
+    pub fn load(kws_dir: &Path) -> Result<Self, AiError> {
+        #[cfg(feature = "streaming-stt")]
+        {
+            let encoder = kws_dir.join("encoder.onnx");
+            let decoder = kws_dir.join("decoder.onnx");
+            let joiner = kws_dir.join("joiner.onnx");
+            let tokens = kws_dir.join("tokens.txt");
+            let keywords_file = kws_dir.join("keywords.txt");
+            for p in [&encoder, &decoder, &joiner, &tokens] {
+                if !p.is_file() {
+                    return Err(AiError::Provider(format!(
+                        "Wake word model file missing: {}",
+                        p.display()
+                    )));
+                }
+            }
+            if !keywords_file.is_file()
+                && let Ok(tok_raw) = std::fs::read_to_string(&tokens)
+            {
+                let bpe = compile_bpe_keyword("HEY POKEY", &tok_raw);
+                if !bpe.is_empty() {
+                    let _ = std::fs::write(&keywords_file, format!("{bpe} @HEY POKEY\n"));
+                }
+            }
+            let mut config = sherpa_onnx::KeywordSpotterConfig::default();
+            config.model_config.transducer.encoder = Some(encoder.to_string_lossy().into_owned());
+            config.model_config.transducer.decoder = Some(decoder.to_string_lossy().into_owned());
+            config.model_config.transducer.joiner = Some(joiner.to_string_lossy().into_owned());
+            config.model_config.tokens = Some(tokens.to_string_lossy().into_owned());
+            config.model_config.num_threads = 1;
+            config.model_config.provider = Some("cpu".to_string());
+            config.keywords_file = Some(keywords_file.to_string_lossy().into_owned());
+
+            let kws = sherpa_onnx::KeywordSpotter::create(&config).ok_or_else(|| {
+                AiError::Provider("sherpa-onnx KeywordSpotter::create failed".into())
+            })?;
+            Ok(Self { kws })
+        }
+        #[cfg(not(feature = "streaming-stt"))]
+        {
+            let _ = kws_dir;
+            Err(AiError::Provider("streaming-stt feature is not enabled".into()))
+        }
+    }
+
+    #[cfg(feature = "streaming-stt")]
+    pub fn create_stream(&self) -> sherpa_onnx::OnlineStream {
+        self.kws.create_stream()
+    }
+
+    #[cfg(feature = "streaming-stt")]
+    pub fn check_chunk(&self, stream: &sherpa_onnx::OnlineStream, samples_16k: &[f32]) -> bool {
+        if !samples_16k.is_empty() {
+            stream.accept_waveform(16_000, samples_16k);
+        }
+        while self.kws.is_ready(stream) {
+            self.kws.decode(stream);
+            if let Some(res) = self.kws.get_result(stream)
+                && !res.keyword.is_empty()
+            {
+                self.kws.reset(stream);
+                return true;
+            }
+        }
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compiles_bpe_wake_phrase() {
+        let tokens = "▁HEY 1\n▁PO 2\nKEY 3\n";
+        assert_eq!(compile_bpe_keyword("hey pokey", tokens), "▁HEY ▁PO KEY");
+    }
 
     #[test]
     fn committer_commits_stable_words_and_flushes_tail() {

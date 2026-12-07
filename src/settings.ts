@@ -14,6 +14,7 @@ interface SettingsState {
   theme: "dark" | "midnight" | "oled";
   typing_delay_ms: number;
   accurate_dictation_mode: boolean;
+  wake_word_enabled: boolean;
   auto_speak_responses: boolean;
   kokoro_voice: string;
   conflicts: string[];
@@ -32,6 +33,7 @@ const allowListIn = document.getElementById("allow-list") as HTMLInputElement;
 const themeSel = document.getElementById("theme-select") as HTMLSelectElement;
 const typingSpeedSel = document.getElementById("typing-speed") as HTMLSelectElement;
 const accurateModeChk = document.getElementById("accurate-mode") as HTMLInputElement;
+const wakeWordChk = document.getElementById("wake-word") as HTMLInputElement;
 const kokoroVoiceSel = document.getElementById("kokoro-voice") as HTMLSelectElement;
 const autoSpeakChk = document.getElementById("auto-speak") as HTMLInputElement;
 const conflictBanner = document.getElementById("conflict-banner") as HTMLDivElement;
@@ -53,6 +55,7 @@ function applyState(s: SettingsState): void {
   themeSel.value = s.theme;
   typingSpeedSel.value = String(s.typing_delay_ms);
   accurateModeChk.checked = s.accurate_dictation_mode;
+  wakeWordChk.checked = s.wake_word_enabled;
   kokoroVoiceSel.value = s.kokoro_voice;
   autoSpeakChk.checked = s.auto_speak_responses;
   if (s.conflicts.length > 0) {
@@ -108,6 +111,7 @@ document.getElementById("save-settings-btn")?.addEventListener("click", async ()
         theme: themeSel.value,
         typing_delay_ms: Number(typingSpeedSel.value || 18),
         accurate_dictation_mode: accurateModeChk.checked,
+        wake_word_enabled: wakeWordChk.checked,
         auto_speak_responses: autoSpeakChk.checked,
         kokoro_voice: kokoroVoiceSel.value,
       },

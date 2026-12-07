@@ -61,3 +61,9 @@
 - Created `src/confirm.html|css|ts` + `capabilities/confirm.json`: non-activating confirmation popup (`Close <App>?` + per-app `"Always allow"` checkbox).
 - Wired `open_app`, `request_close_app`, `confirm_ready`, `confirm_close_app`, `cancel_close_app`, `list_installed_apps` in `src-tauri/src/main.rs` (including `"new note"` -> Pokey Notes).
 - Verified on Windows CI run `47791641747` (`5ba597f`, `4m59s`, 20 unit tests passed, clippy clean). Uploaded `mini-jarvis.exe` to `dev-latest`.
+
+## 2026-12-07 — STEP 5 (M8-A6 Tool Calling + compose.write)
+- `src-tauri/crates/ai/src/lib.rs`: added `AgentToolCall` (`AppOpen`, `AppClose`, `ComposeWrite`, `Reply`), `parse_tool_response()`, `run_do_command()` with Gemini `function_declarations`, plus `MockTransport` unit test.
+- `src/panel.ts`: wired `"panel:mode"` `"do"` -> `execute_do_command`.
+- `src-tauri/src/main.rs`: added `execute_do_command` routing `app_open` (`open_app_internal`), `app_close` (`request_close_app_internal`), and `compose_write` (types draft into captured field or opens Pokey Notes; never presses Send).
+- Verified on Windows CI run `47794910988` (`db8f932`, `3m8s`, 21 unit tests passed, clippy clean). Uploaded `mini-jarvis.exe` to `dev-latest`.

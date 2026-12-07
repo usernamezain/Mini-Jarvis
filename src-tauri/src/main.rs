@@ -2,9 +2,9 @@
 
 use mini_jarvis_ai::local_models::{
     download_file_if_missing, ensure_streaming_stt_models, kokoro_model_path, kokoro_voice_path,
-    split_sentences_for_tts, whisper_model_path, KokoroTtsEngine, StreamingCommitter,
-    StreamingSttEngine, WhisperSttEngine, KOKORO_MODEL_URL, KOKORO_VOICE_BASE_URL,
-    ONNXRUNTIME_DLL_FILE, WHISPER_BASE_EN_URL,
+    kws_model_dir, split_sentences_for_tts, whisper_model_path, KokoroTtsEngine,
+    StreamingCommitter, StreamingSttEngine, WakeWordEngine, WhisperSttEngine, KOKORO_MODEL_URL,
+    KOKORO_VOICE_BASE_URL, ONNXRUNTIME_DLL_FILE, WHISPER_BASE_EN_URL,
 };
 use mini_jarvis_ai::{
     run_do_command as ai_run_do_command, stream_chat, stream_vision, AgentToolCall, AiErrorKind,
@@ -174,6 +174,7 @@ struct AppState {
     kokoro_last_used: Arc<Mutex<Instant>>,
     tts_cancel: Arc<AtomicBool>,
     pending_close_app: Mutex<Option<String>>,
+    wake_word_running: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -225,6 +226,7 @@ struct SettingsSnapshot {
     theme: String,
     typing_delay_ms: u64,
     accurate_dictation_mode: bool,
+    wake_word_enabled: bool,
     auto_speak_responses: bool,
     kokoro_voice: String,
     conflicts: Vec<String>,
@@ -244,6 +246,7 @@ struct SaveSettingsPayload {
     theme: String,
     typing_delay_ms: u64,
     accurate_dictation_mode: bool,
+    wake_word_enabled: bool,
     auto_speak_responses: bool,
     kokoro_voice: String,
 }
@@ -1172,6 +1175,7 @@ fn build_settings_snapshot(cfg: &AppConfig) -> SettingsSnapshot {
         theme: cfg.theme.clone(),
         typing_delay_ms: cfg.typing_delay_ms,
         accurate_dictation_mode: cfg.accurate_dictation_mode,
+        wake_word_enabled: cfg.wake_word_enabled,
         auto_speak_responses: cfg.auto_speak_responses,
         kokoro_voice: cfg.kokoro_voice.clone(),
         conflicts: shortcut_conflicts(cfg),
@@ -1237,6 +1241,7 @@ fn save_settings(
         guard.theme = payload.theme;
         guard.typing_delay_ms = payload.typing_delay_ms;
         guard.accurate_dictation_mode = payload.accurate_dictation_mode;
+        guard.wake_word_enabled = payload.wake_word_enabled;
         guard.auto_speak_responses = payload.auto_speak_responses;
         guard.kokoro_voice = payload.kokoro_voice;
         *guard = guard.clone().sanitized();
@@ -1253,6 +1258,12 @@ fn save_settings(
     position_panel(&app, &updated);
     let _ = app.emit_to("mascot", "mascot:dock-edge", updated.dock_edge);
     register_all_shortcuts(&app, &updated);
+    if updated.wake_word_enabled {
+        spawn_wake_word_loop(app.clone());
+    } else {
+        state.wake_word_running.store(false, Ordering::Relaxed);
+        let _ = app.emit_to("mascot", "mascot:wake-armed", false);
+    }
     Ok(build_settings_snapshot(&updated))
 }
 
@@ -1703,6 +1714,154 @@ async fn execute_do_command(
     voice_triggered: bool,
 ) -> Result<String, String> {
     execute_do_command_internal(&app, command, voice_triggered).await
+}
+
+fn spawn_wake_word_loop(app: tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    if state
+        .wake_word_running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+
+    tauri::async_runtime::spawn(async move {
+        let kws_dir = kws_model_dir(&models_dir());
+        let kws = match tokio::task::spawn_blocking(move || WakeWordEngine::load(&kws_dir)).await {
+            Ok(Ok(engine)) => engine,
+            Ok(Err(e)) => {
+                app.state::<AppState>()
+                    .wake_word_running
+                    .store(false, Ordering::Relaxed);
+                let _ = app.emit_to("mascot", "mascot:wake-armed", false);
+                show_notice_toast(&app, "Hey Pokey unavailable", &e.to_string());
+                return;
+            }
+            Err(e) => {
+                app.state::<AppState>()
+                    .wake_word_running
+                    .store(false, Ordering::Relaxed);
+                let _ = app.emit_to("mascot", "mascot:wake-armed", false);
+                show_notice_toast(&app, "Hey Pokey error", &e.to_string());
+                return;
+            }
+        };
+
+        let _ = app.emit_to("mascot", "mascot:wake-armed", true);
+
+        loop {
+            let state = app.state::<AppState>();
+            let enabled = state
+                .config
+                .lock()
+                .map(|c| c.wake_word_enabled)
+                .unwrap_or(false);
+            if !enabled || !state.wake_word_running.load(Ordering::Relaxed) {
+                break;
+            }
+            if state.dictation_active.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
+
+            let Ok(recorder) = MicRecorder::start() else {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                continue;
+            };
+            let stream = kws.create_stream();
+            let mut woke = false;
+
+            while state.wake_word_running.load(Ordering::Relaxed)
+                && !state.dictation_active.load(Ordering::Relaxed)
+            {
+                let still_enabled = state
+                    .config
+                    .lock()
+                    .map(|c| c.wake_word_enabled)
+                    .unwrap_or(false);
+                if !still_enabled {
+                    break;
+                }
+                let chunk = recorder.take_new_16k_mono();
+                if !chunk.is_empty() && kws.check_chunk(&stream, &chunk) {
+                    woke = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+
+            if !woke {
+                drop(recorder);
+                continue;
+            }
+
+            // Capture foreground target before showing any UI (`RULE 5`).
+            let _ = capture_target_now(&app);
+            let _ = app.emit_to("mascot", "mascot:listening", true);
+
+            if let Ok(model_dir) = ensure_streaming_stt_models(&models_dir()).await {
+                let stt_arc = state.streaming_stt_engine.clone();
+                let loaded = tokio::task::spawn_blocking(move || -> bool {
+                    let Ok(mut g) = stt_arc.lock() else {
+                        return false;
+                    };
+                    if g.is_none()
+                        && let Ok(eng) = StreamingSttEngine::load(&model_dir)
+                    {
+                        *g = Some(eng);
+                    }
+                    g.is_some()
+                })
+                .await
+                .unwrap_or(false);
+
+                if loaded {
+                    let stt_stream_opt = state
+                        .streaming_stt_engine
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.as_ref().map(|e| e.create_stream()));
+                    if let Some(stt_stream) = stt_stream_opt {
+                        let deadline = Instant::now() + Duration::from_secs(6);
+                        let mut cmd_text = String::new();
+                        while Instant::now() < deadline {
+                            let chunk = recorder.take_new_16k_mono();
+                            if !chunk.is_empty()
+                                && let Ok(g) = state.streaming_stt_engine.lock()
+                                && let Some(eng) = g.as_ref()
+                            {
+                                let (txt, endp) = eng.decode_chunk(&stt_stream, &chunk);
+                                if !txt.is_empty() {
+                                    cmd_text = txt;
+                                }
+                                if endp && !cmd_text.trim().is_empty() {
+                                    break;
+                                }
+                            }
+                            tokio::time::sleep(Duration::from_millis(80)).await;
+                        }
+                        drop(recorder);
+                        let _ = app.emit_to("mascot", "mascot:listening", false);
+                        if !cmd_text.trim().is_empty() {
+                            match execute_do_command_internal(&app, cmd_text, true).await {
+                                Ok(msg) => show_notice_toast(&app, "Pokey", &msg),
+                                Err(err) => show_notice_toast(&app, "Pokey error", &err),
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+            drop(recorder);
+            let _ = app.emit_to("mascot", "mascot:listening", false);
+        }
+
+        let _ = app.emit_to("mascot", "mascot:wake-armed", false);
+        app.state::<AppState>()
+            .wake_word_running
+            .store(false, Ordering::Relaxed);
+    });
 }
 
 #[tauri::command]
@@ -2602,6 +2761,7 @@ fn main() {
             kokoro_last_used: Arc::new(Mutex::new(Instant::now())),
             tts_cancel: Arc::new(AtomicBool::new(false)),
             pending_close_app: Mutex::new(None),
+            wake_word_running: Arc::new(AtomicBool::new(false)),
         })
         .register_uri_scheme_protocol("capture", |ctx, _req| {
             let state = ctx.app_handle().state::<AppState>();
@@ -2710,6 +2870,9 @@ fn main() {
                 let _ = win.show();
             }
             spawn_idle_panel_reaper(app.handle().clone());
+            if cfg.wake_word_enabled {
+                spawn_wake_word_loop(app.handle().clone());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

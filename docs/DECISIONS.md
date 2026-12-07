@@ -177,3 +177,9 @@ The `src-tauri` workspace is split into focused crates to enforce separation of 
 - **Decision**: Chose **`sherpa-onnx` (`2.0.3`, Apache-2.0)** with `csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17` (`int8` encoder/joiner) for live word-by-word dictation (`S1-A1..S1-A4`), keeping `whisper-rs` as optional **Accurate mode** (`S1-A5`).
 - **Commit Policy (`S1-A3`)**: `StreamingCommitter` types only words stable across 2 consecutive decodes (never backspacing or rewriting committed text) and flushes the tail immediately on endpoint/stop.
 - **Single-Runtime Synergy (RULE 4)**: `sherpa-onnx` can also serve `"Hey Pokey"` keyword spotting (`W1`) and Kokoro-82M TTS on a single ONNX Runtime.
+
+### 1q. Opt-in Local Wake Word "Hey Pokey" (`W1-A1`, `W1-A2`, `2026-12-07`)
+- **Decision**: Selected **`sherpa-onnx` `KeywordSpotter`** (`sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`, **Apache-2.0**, `num_threads = 1`) over openWakeWord (separate ONNX copy) and Porcupine (commercial access-key restrictions).
+- **Single Runtime**: Shares the same `sherpa-onnx 2.0.3` dependency as `StreamingSttEngine` (`S1`).
+- **Privacy & Indicator**: Default `OFF` (`wake_word_enabled: false`). When enabled, displays a visible green mic indicator (`.mic-ind`) on Pokey's mascot, never stores or uploads audio, endpoints on silence via `StreamingSttEngine`, and runs voice-triggered commands through `execute_do_command` (`voice_triggered = true` so `app_close` confirms by default).
+- **Idle CPU / False-Accept Benchmark**: To be measured on `i5-7300U` once `kws-gigaspeech-3.3m` models are placed in `%APPDATA%/MiniJarvis/models/kws-gigaspeech-3.3m/`.

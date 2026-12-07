@@ -62,6 +62,10 @@ void listen<boolean>("mascot:listening", (event) => {
   applyMascotState(event.payload ? "listening" : "idle");
 });
 
+void listen<boolean>("mascot:wake-armed", (event) => {
+  mas?.classList.toggle("wake-armed", Boolean(event.payload));
+});
+
 void listen<MascotState>("mascot:state", (event) => {
   applyMascotState(event.payload);
 });
