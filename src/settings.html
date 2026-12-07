@@ -10,8 +10,11 @@
 
 <body>
   <main class="settings-shell">
-    <header class="settings-head">
-      <div class="title-wrap">
+    <header class="settings-head" data-tauri-drag-region>
+      <div class="title-wrap" data-tauri-drag-region>
+        <span style="color:var(--mu);display:inline-flex;opacity:.65;cursor:move" data-tauri-drag-region title="Drag window" aria-hidden="true">
+          <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="2.5" cy="2.5" r="1.2"/><circle cx="7.5" cy="2.5" r="1.2"/><circle cx="2.5" cy="7" r="1.2"/><circle cx="7.5" cy="7" r="1.2"/><circle cx="2.5" cy="11.5" r="1.2"/><circle cx="7.5" cy="11.5" r="1.2"/></svg>
+        </span>
         <button class="gi" id="settings-gear" type="button" aria-label="Pokey Settings">
           <svg viewBox="0 0 32 32">
             <g class="gg" style="transform-origin:16px 16px">

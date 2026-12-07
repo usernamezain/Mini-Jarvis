@@ -743,6 +743,31 @@ pub fn apply_no_activate(hwnd: isize) {
     }
 }
 
+/// Clears or sets `WS_EX_NOACTIVATE` so a reused window can accept clicks and keyboard focus when needed.
+pub fn set_window_activatable(hwnd: isize, activatable: bool) {
+    if hwnd == 0 {
+        return;
+    }
+    // SAFETY: `hwnd` is a valid top-level window handle; we toggle `WS_EX_NOACTIVATE`.
+    unsafe {
+        let h = HWND(hwnd as *mut core::ffi::c_void);
+        if IsWindow(Some(h)).as_bool() {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            let target = if activatable {
+                ex & !(WS_EX_NOACTIVATE.0 as isize)
+            } else {
+                ex | (WS_EX_NOACTIVATE.0 as isize) | (WS_EX_TOOLWINDOW.0 as isize)
+            };
+            if target != ex {
+                let _ = SetWindowLongPtrW(h, GWL_EXSTYLE, target);
+            }
+            if activatable {
+                let _ = SetForegroundWindow(h);
+            }
+        }
+    }
+}
+
 /// Returns `true` if `hwnd` still refers to an existing Win32 window.
 pub fn is_target_still_valid(hwnd: isize) -> bool {
     if hwnd == 0 {

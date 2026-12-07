@@ -57,6 +57,14 @@ pub struct AppConfig {
     pub result_stay_secs: f64,
     pub answer_stay_secs: f64,
     pub menu_stay_secs: f64,
+    pub panel_w: i32,
+    pub panel_h: i32,
+    pub do_w: i32,
+    pub do_h: i32,
+    pub settings_w: i32,
+    pub settings_h: i32,
+    pub notes_w: i32,
+    pub notes_h: i32,
     pub panel_idle_destroy_secs: u64,
     pub model_idle_unload_secs: u64,
 }
@@ -89,6 +97,14 @@ impl Default for AppConfig {
             result_stay_secs: 1.7,
             answer_stay_secs: 0.0,
             menu_stay_secs: 5.0,
+            panel_w: 360,
+            panel_h: 310,
+            do_w: 340,
+            do_h: 220,
+            settings_w: 430,
+            settings_h: 560,
+            notes_w: 540,
+            notes_h: 440,
             panel_idle_destroy_secs: 60,
             model_idle_unload_secs: 120,
         }
@@ -150,6 +166,14 @@ impl AppConfig {
             self.menu_stay_secs = 5.0;
         }
         self.menu_stay_secs = self.menu_stay_secs.clamp(0.0, 10.0);
+        self.panel_w = self.panel_w.clamp(280, 900);
+        self.panel_h = self.panel_h.clamp(220, 900);
+        self.do_w = self.do_w.clamp(280, 900);
+        self.do_h = self.do_h.clamp(180, 700);
+        self.settings_w = self.settings_w.clamp(360, 1000);
+        self.settings_h = self.settings_h.clamp(400, 1000);
+        self.notes_w = self.notes_w.clamp(360, 1200);
+        self.notes_h = self.notes_h.clamp(300, 1000);
         if self.kokoro_voice.trim().is_empty() {
             self.kokoro_voice = "af_heart".to_string();
         } else {

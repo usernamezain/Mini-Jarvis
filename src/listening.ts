@@ -68,7 +68,7 @@ function updateWaveform(rms: number | null | undefined, frozen: boolean): void {
     return;
   }
   const r = typeof rms === "number" ? rms : 0;
-  const norm = Math.min(1, Math.pow(Math.max(0, r) * 14, 0.72));
+  const norm = Math.min(1, Math.pow(Math.max(0, r) * 36, 0.65));
   const mid = (bars.length - 1) / 2;
   const t = performance.now() / 160;
   for (let i = 0; i < bars.length; i += 1) {

@@ -24,8 +24,9 @@ use mini_jarvis_os_control::{
     apply_no_activate, capture_caret_anchor_rect, capture_target_before_ui,
     capture_virtual_screen, centered_window_bounds, crop_and_downscale_jpeg, encode_bmp_bytes,
     is_target_still_valid, mascot_window_bounds, panel_window_bounds, place_popup_in_work_area,
-    primary_work_area, send_ctrl_z_to_window, toast_window_bounds, type_into_window_with_delay,
-    work_area_for_rect, CapturedScreen, CapturedTarget, FocusKind, PhysicalRect,
+    primary_work_area, send_ctrl_z_to_window, set_window_activatable, toast_window_bounds,
+    type_into_window_with_delay, work_area_for_rect, CapturedScreen, CapturedTarget, FocusKind,
+    PhysicalRect,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,12 +53,6 @@ const LISTENING_LOGICAL_W: i32 = 300;
 const LISTENING_LOGICAL_H: i32 = 148;
 const PANEL_LOGICAL_W: i32 = 360;
 const PANEL_LOGICAL_H: i32 = 310;
-const DO_LOGICAL_W: i32 = 340;
-const DO_LOGICAL_H: i32 = 220;
-const SETTINGS_LOGICAL_W: i32 = 430;
-const SETTINGS_LOGICAL_H: i32 = 560;
-const NOTES_LOGICAL_W: i32 = 540;
-const NOTES_LOGICAL_H: i32 = 440;
 
 #[derive(Debug, Clone, Serialize)]
 struct ChatMessage {
@@ -292,6 +287,12 @@ fn apply_no_activate_window(win: &WebviewWindow) {
     }
 }
 
+fn set_window_activatable_for(win: &WebviewWindow, activatable: bool) {
+    if let Ok(hwnd) = win.hwnd() {
+        set_window_activatable(hwnd.0 as isize, activatable);
+    }
+}
+
 fn capture_target_now(app: &tauri::AppHandle) -> Option<CapturedTarget> {
     let captured = capture_target_before_ui();
     let state = app.state::<AppState>();
@@ -383,12 +384,15 @@ fn open_do_window(app: &tauri::AppHandle) -> Result<(), String> {
         .as_ref()
         .map(|t| capture_caret_anchor_rect(t.hwnd))
         .unwrap_or_else(|| capture_caret_anchor_rect(0));
+    let cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+    let do_w = cfg.do_w.clamp(280, 900);
+    let do_h = cfg.do_h.clamp(180, 700);
     let work = work_area_for_rect(&anchor);
     let placement = place_popup_in_work_area(
         &work,
         anchor,
-        DO_LOGICAL_W,
-        DO_LOGICAL_H,
+        do_w,
+        do_h,
         POPUP_SHADOW_PAD,
     );
     let pl_payload = PlacementPayload {
@@ -405,6 +409,7 @@ fn open_do_window(app: &tauri::AppHandle) -> Result<(), String> {
             placement.win_h as u32,
         ));
         let _ = win.set_position(PhysicalPosition::new(placement.win_x, placement.win_y));
+        set_window_activatable_for(&win, true);
         let _ = win.show();
         let _ = win.set_focus();
         let _ = app.emit_to("do", "do:placement", pl_payload);
@@ -423,9 +428,10 @@ fn open_do_window(app: &tauri::AppHandle) -> Result<(), String> {
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
-        .resizable(false)
+        .resizable(true)
         .build()
         .map_err(|e| e.to_string())?;
+    set_window_activatable_for(&win, true);
     let _ = win.set_focus();
     let _ = app.emit_to("do", "do:placement", pl_payload);
     Ok(())
@@ -456,12 +462,15 @@ fn open_popup_anchored(
             .map(|t| capture_caret_anchor_rect(t.hwnd))
             .unwrap_or_else(|| capture_caret_anchor_rect(0))
     });
+    let cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+    let panel_w = cfg.panel_w.clamp(280, 900);
+    let panel_h = cfg.panel_h.clamp(220, 900);
     let work = work_area_for_rect(&anchor);
     let placement = place_popup_in_work_area(
         &work,
         anchor,
-        PANEL_LOGICAL_W,
-        PANEL_LOGICAL_H,
+        panel_w,
+        panel_h,
         POPUP_SHADOW_PAD,
     );
     let pl_payload = PlacementPayload {
@@ -484,8 +493,9 @@ fn open_popup_anchored(
         let _ = panel.show();
         let _ = app.emit_to("panel", "panel:placement", pl_payload);
         if non_activating {
-            apply_no_activate_window(&panel);
+            set_window_activatable_for(&panel, false);
         } else {
+            set_window_activatable_for(&panel, true);
             let _ = panel.set_focus();
         }
         return Ok(());
@@ -506,13 +516,16 @@ fn open_popup_anchored(
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
-        .resizable(false);
+        .resizable(true);
     if non_activating {
         builder = builder.focusable(false).focused(false);
     }
     let win = builder.build().map_err(|e| e.to_string())?;
     if non_activating {
         apply_no_activate_window(&win);
+    } else {
+        set_window_activatable_for(&win, true);
+        let _ = win.set_focus();
     }
     let _ = app.emit_to("panel", "panel:placement", pl_payload);
     Ok(())
@@ -576,19 +589,22 @@ fn open_settings_window(app: &tauri::AppHandle) -> Result<(), String> {
         let _ = win.set_focus();
         return Ok(());
     }
+    let cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+    let sw = cfg.settings_w.clamp(360, 1000);
+    let sh = cfg.settings_h.clamp(400, 1000);
     let work = primary_work_area();
-    let rect = centered_window_bounds(&work, SETTINGS_LOGICAL_W, SETTINGS_LOGICAL_H);
+    let rect = centered_window_bounds(&work, sw, sh);
     let scale = work.dpi.max(96) as f64 / 96.0;
     WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("Mini Jarvis Settings")
-        .inner_size(SETTINGS_LOGICAL_W as f64, SETTINGS_LOGICAL_H as f64)
+        .inner_size(sw as f64, sh as f64)
         .position(rect.x as f64 / scale, rect.y as f64 / scale)
         .visible(true)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
-        .resizable(false)
+        .resizable(true)
         .build()
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -612,12 +628,15 @@ fn open_notes_with_text(app: &tauri::AppHandle, text: Option<String>) -> Result<
         }
         return Ok(());
     }
+    let cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+    let nw = cfg.notes_w.clamp(360, 1200);
+    let nh = cfg.notes_h.clamp(300, 1000);
     let work = primary_work_area();
-    let rect = centered_window_bounds(&work, NOTES_LOGICAL_W, NOTES_LOGICAL_H);
+    let rect = centered_window_bounds(&work, nw, nh);
     let scale = work.dpi.max(96) as f64 / 96.0;
     WebviewWindowBuilder::new(app, "notes", WebviewUrl::App("notes.html".into()))
         .title("Mini Jarvis Notes")
-        .inner_size(NOTES_LOGICAL_W as f64, NOTES_LOGICAL_H as f64)
+        .inner_size(nw as f64, nh as f64)
         .position(rect.x as f64 / scale, rect.y as f64 / scale)
         .visible(true)
         .decorations(false)
@@ -944,7 +963,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                             break;
                         }
                         tick_count = tick_count.wrapping_add(1);
-                        let chunk = recorder.take_new_16k_mono();
+                        let mut chunk = recorder.take_new_16k_mono();
                         let rms = recorder.live_rms();
                         if chunk.is_empty() {
                             empty_chunk_ticks = empty_chunk_ticks.saturating_add(1);
@@ -974,6 +993,15 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                             quiet_ticks = quiet_ticks.saturating_add(1);
                         } else {
                             quiet_ticks = 0;
+                        }
+
+                        // Gentle AGC for quiet laptop mics so sherpa-onnx decodes reliably.
+                        let peak = chunk.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+                        if peak > 0.0005 && peak < 0.08 {
+                            let gain = (0.12 / peak).clamp(1.0, 8.0);
+                            for s in &mut chunk {
+                                *s = (*s * gain).clamp(-1.0, 1.0);
+                            }
                         }
 
                         let (partial_text, is_endpoint) = {
@@ -3381,6 +3409,36 @@ fn main() {
                 *t = Instant::now();
             } else if label == "overlay" && matches!(event, WindowEvent::Destroyed) {
                 let _ = window.app_handle().global_shortcut().unregister("Escape");
+            }
+            if let WindowEvent::Resized(sz) = event {
+                let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+                let lw = (sz.width as f64 / scale).round() as i32;
+                let lh = (sz.height as f64 / scale).round() as i32;
+                if lw > 120 && lh > 120
+                    && matches!(label, "panel" | "do" | "settings" | "notes")
+                    && let Ok(mut g) = state.config.lock()
+                {
+                    match label {
+                        "panel" => {
+                            g.panel_w = (lw - POPUP_SHADOW_PAD * 2).clamp(280, 900);
+                            g.panel_h = (lh - POPUP_SHADOW_PAD * 2).clamp(220, 900);
+                        }
+                        "do" => {
+                            g.do_w = (lw - POPUP_SHADOW_PAD * 2).clamp(280, 900);
+                            g.do_h = (lh - POPUP_SHADOW_PAD * 2).clamp(180, 700);
+                        }
+                        "settings" => {
+                            g.settings_w = lw.clamp(360, 1000);
+                            g.settings_h = lh.clamp(400, 1000);
+                        }
+                        "notes" => {
+                            g.notes_w = lw.clamp(360, 1200);
+                            g.notes_h = lh.clamp(300, 1000);
+                        }
+                        _ => {}
+                    }
+                    let _ = save_config_to(&config_path(), &g);
+                }
             }
             if label == "mascot" && matches!(event, WindowEvent::Focused(false)) {
                 let app = window.app_handle();
