@@ -1,8 +1,67 @@
 //! Local Whisper STT and Kokoro-82M ONNX TTS engines plus model-download helpers.
 
 use crate::AiError;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReleaseAssetInfo {
+    pub size: u64,
+    pub updated_at: String,
+    pub download_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhReleaseAssetRaw {
+    name: String,
+    size: u64,
+    browser_download_url: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhReleaseRaw {
+    assets: Vec<GhReleaseAssetRaw>,
+}
+
+/// Fetches the download URL, size, and timestamp for `asset_name` from a GitHub release tag.
+pub async fn fetch_github_release_asset(
+    repo: &str,
+    tag: &str,
+    asset_name: &str,
+) -> Result<ReleaseAssetInfo, AiError> {
+    let url = format!("https://api.github.com/repos/{repo}/releases/tags/{tag}");
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| AiError::Provider(e.to_string()))?;
+    let resp = client
+        .get(&url)
+        .header("User-Agent", "Mini-Jarvis-Updater")
+        .send()
+        .await
+        .map_err(|e| AiError::Provider(e.to_string()))?;
+    if !resp.status().is_success() {
+        return Err(AiError::Provider(format!(
+            "GitHub API HTTP {}",
+            resp.status().as_u16()
+        )));
+    }
+    let rel: GhReleaseRaw = resp
+        .json()
+        .await
+        .map_err(|e| AiError::Provider(e.to_string()))?;
+    let asset = rel
+        .assets
+        .into_iter()
+        .find(|a| a.name.eq_ignore_ascii_case(asset_name))
+        .ok_or_else(|| AiError::Provider(format!("{asset_name} not found in {tag}")))?;
+    Ok(ReleaseAssetInfo {
+        size: asset.size,
+        updated_at: asset.updated_at,
+        download_url: asset.browser_download_url,
+    })
+}
 
 pub const WHISPER_MODEL_FILE: &str = "ggml-base.en.bin";
 pub const KOKORO_MODEL_FILE: &str = "kokoro-v1.0.int8.onnx";

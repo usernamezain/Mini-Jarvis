@@ -2,10 +2,10 @@
 
 use mini_jarvis_ai::local_models::{
     download_file_if_missing, download_file_with_progress, ensure_streaming_stt_models,
-    kokoro_model_path, kokoro_voice_path, kws_model_dir, split_sentences_for_tts,
-    whisper_model_path, KokoroTtsEngine, StreamingCommitter, StreamingSttEngine, WakeWordEngine,
-    WhisperSttEngine, KOKORO_MODEL_URL, KOKORO_VOICE_BASE_URL, ONNXRUNTIME_DLL_FILE,
-    WHISPER_BASE_EN_URL,
+    fetch_github_release_asset, kokoro_model_path, kokoro_voice_path, kws_model_dir,
+    split_sentences_for_tts, whisper_model_path, KokoroTtsEngine, StreamingCommitter,
+    StreamingSttEngine, WakeWordEngine, WhisperSttEngine, KOKORO_MODEL_URL, KOKORO_VOICE_BASE_URL,
+    ONNXRUNTIME_DLL_FILE, WHISPER_BASE_EN_URL,
 };
 use mini_jarvis_ai::{
     run_do_command as ai_run_do_command, stream_chat, stream_vision, AgentToolCall, AiErrorKind,
@@ -2238,39 +2238,10 @@ struct UpdateCheckResult {
     download_url: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct GhReleaseAsset {
-    name: String,
-    size: u64,
-    browser_download_url: String,
-    updated_at: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct GhReleaseResponse {
-    assets: Vec<GhReleaseAsset>,
-}
-
 async fn fetch_latest_release_info() -> Result<UpdateCheckResult, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let resp = client
-        .get("https://api.github.com/repos/usernamezain/Mini-Jarvis/releases/tags/dev-latest")
-        .header("User-Agent", "Mini-Jarvis-Updater")
-        .send()
+    let asset = fetch_github_release_asset("usernamezain/Mini-Jarvis", "dev-latest", "mini-jarvis.exe")
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("GitHub API HTTP {}", resp.status().as_u16()));
-    }
-    let rel: GhReleaseResponse = resp.json().await.map_err(|e| e.to_string())?;
-    let asset = rel
-        .assets
-        .into_iter()
-        .find(|a| a.name.eq_ignore_ascii_case("mini-jarvis.exe"))
-        .ok_or_else(|| "mini-jarvis.exe asset not found in dev-latest".to_string())?;
     let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let current_size = std::fs::metadata(&current_exe).map(|m| m.len()).unwrap_or(0);
     Ok(UpdateCheckResult {
@@ -2278,7 +2249,7 @@ async fn fetch_latest_release_info() -> Result<UpdateCheckResult, String> {
         current_size,
         remote_size: asset.size,
         published_at: asset.updated_at,
-        download_url: asset.browser_download_url,
+        download_url: asset.download_url,
     })
 }
 
