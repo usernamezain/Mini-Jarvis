@@ -29,36 +29,229 @@ body {
   overflow: hidden;
   background: transparent;
   color: var(--tx);
-  font: 13px/1.45 "Segoe UI", Inter, system-ui, sans-serif;
+  font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+
+body {
+  padding: 24px;
 }
 
 .col {
+  position: relative;
   width: 100%;
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--s1);
-  border: 1px solid var(--ln);
+  background: #1b1b22f2;
+  border: 1px solid #34343f;
   border-radius: var(--rl);
-  overflow: hidden;
-  animation: popup-in 380ms var(--sp) both;
-  transition: opacity 200ms ease, transform 200ms ease;
+  box-shadow: 0 20px 50px #000b;
+  backdrop-filter: blur(16px);
+  opacity: 0;
+  transform: scale(0.9) translateY(var(--dy, 8px));
+  transform-origin: var(--ox, 50%) var(--oy, 0);
+  transition: opacity 220ms var(--ez), transform 450ms var(--sp);
+}
+
+.col.on {
+  opacity: 1;
+  transform: none;
 }
 
 .col.closing {
   opacity: 0;
-  transform: scale(0.94) translateY(6px);
+  transform: scale(0.9) translateY(var(--dy, 8px));
+  transition: opacity 180ms ease-in, transform 180ms ease-in;
 }
 
-@keyframes popup-in {
+.col.up {
+  --dy: -8px;
+  --oy: 100%;
+}
+
+.tl {
+  position: absolute;
+  left: var(--tx, 50%);
+  top: -7px;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  border-radius: 3px;
+  background: #1b1b22;
+  border: 1px solid #34343f;
+  border-right: 0;
+  border-bottom: 0;
+  transform: rotate(45deg);
+  transition: left 280ms var(--ez);
+  z-index: 2;
+}
+
+.col.up .tl {
+  top: auto;
+  bottom: -7px;
+  border: 1px solid #34343f;
+  border-left: 0;
+  border-top: 0;
+}
+
+.ph {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ph b {
+  font-weight: 600;
+}
+
+.ph em {
+  font-style: normal;
+  color: var(--mu);
+  font-size: 12px;
+  margin-left: auto;
+  margin-right: 4px;
+}
+
+.mk {
+  --s: 28px;
+  width: var(--s);
+  height: var(--s);
+  border-radius: calc(var(--s) * 0.27);
+  background: linear-gradient(145deg, var(--ac2), var(--ac));
+  position: relative;
+  flex: none;
+  display: block;
+}
+
+.mk u {
+  position: absolute;
+  top: calc(var(--s) * 0.34);
+  width: calc(var(--s) * 0.11);
+  height: calc(var(--s) * 0.25);
+  border-radius: calc(var(--s) * 0.06);
+  background: #0b0d1a;
+  text-decoration: none;
+  transition: height 300ms var(--sp);
+}
+
+.mk u:first-child {
+  left: calc(var(--s) * 0.27);
+}
+
+.mk u:last-child {
+  right: calc(var(--s) * 0.27);
+}
+
+.mk.think::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  border-top-color: var(--ac);
+  animation: p-spin 0.9s linear infinite;
+}
+
+.mk.think u {
+  animation: p-scan 1s ease-in-out infinite alternate;
+}
+
+.mk.speak::before {
+  content: "";
+  position: absolute;
+  left: 30%;
+  right: 30%;
+  bottom: calc(var(--s) * 0.17);
+  height: calc(var(--s) * 0.09);
+  border-radius: 3px;
+  background: #0b0d1a;
+  animation: p-mo 0.3s ease-in-out infinite alternate;
+}
+
+.mk.ok {
+  background: linear-gradient(145deg, #b5f5d2, var(--ok));
+  animation: p-pop 0.6s var(--sp);
+}
+
+.mk.ok u {
+  height: calc(var(--s) * 0.09);
+  top: calc(var(--s) * 0.42);
+}
+
+.mk.err {
+  background: linear-gradient(145deg, #ffc2b9, var(--wr));
+  animation: p-shake 0.45s;
+}
+
+.mk.err u:first-child {
+  transform: rotate(-24deg);
+}
+
+.mk.err u:last-child {
+  transform: rotate(24deg);
+}
+
+@keyframes p-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes p-scan {
   from {
-    opacity: 0;
-    transform: scale(0.92) translateY(8px);
+    transform: translateX(-2px);
   }
   to {
-    opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: translateX(2px);
   }
+}
+
+@keyframes p-mo {
+  to {
+    transform: scaleY(2.4);
+  }
+}
+
+@keyframes p-pop {
+  0% {
+    transform: scale(0.7);
+  }
+  60% {
+    transform: scale(1.14);
+  }
+}
+
+@keyframes p-shake {
+  20%,
+  60% {
+    transform: translateX(-4px);
+  }
+  40%,
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+.sk {
+  display: block;
+  height: 12px;
+  border-radius: 6px;
+  margin: 9px 0;
+  background: linear-gradient(90deg, var(--s2) 30%, #2f2f3a 50%, var(--s2) 70%);
+  background-size: 300% 100%;
+  animation: p-sh 1.2s linear infinite;
+}
+
+@keyframes p-sh {
+  to {
+    background-position: -300% 0;
+  }
+}
+
+.rs {
+  min-height: 196px;
 }
 
 .md h4 {

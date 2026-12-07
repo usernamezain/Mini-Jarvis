@@ -9,10 +9,13 @@
 </head>
 
 <body>
-  <main class="col" id="popup-root">
+  <main class="col pop" id="popup-root">
+    <span class="tl" id="tail" aria-hidden="true"></span>
     <header class="top" data-tauri-drag-region>
-      <div class="seg" id="seg" data-tauri-drag-region style="grid-template-columns:1fr;padding:3px 10px;">
-        <span style="font-size:12px;font-weight:600;color:var(--ac2);">Pokey</span>
+      <div class="ph" data-tauri-drag-region>
+        <i class="mk s" id="panel-mk"><u></u><u></u></i>
+        <b data-tauri-drag-region>Pokey</b>
+        <em id="panel-status" data-tauri-drag-region></em>
       </div>
       <button id="clear-chat" class="b ib" type="button" title="Clear" aria-label="Clear">
         <svg class="i" viewBox="0 0 24 24">

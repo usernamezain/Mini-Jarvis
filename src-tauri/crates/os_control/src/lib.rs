@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW,
-    MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, SRCCOPY,
+    BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC,
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromRect, ReleaseDC, SelectObject, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, SRCCOPY,
 };
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::Com::{
@@ -34,13 +34,13 @@ use windows::Win32::UI::Accessibility::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN, VK_TAB,
+    KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindow, SetForegroundWindow, SetWindowLongPtrW, GWL_EXSTYLE,
-    SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowLongPtrW,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
+    SetWindowLongPtrW, GUITHREADINFO, GWL_EXSTYLE, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 /// Errors from Win32 / UIA OS control operations.
@@ -96,6 +96,21 @@ pub struct PhysicalRect {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+}
+
+/// Computed OS window + CSS tail placement for an anchored board-v2 popup (`P2-A1`, `P2-A3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PopupPlacement {
+    pub win_x: i32,
+    pub win_y: i32,
+    pub win_w: i32,
+    pub win_h: i32,
+    pub popup_w: i32,
+    pub popup_h: i32,
+    pub shadow_pad: i32,
+    pub flipped_up: bool,
+    pub tail_x: i32,
+    pub dpi: u32,
 }
 
 /// Queries the primary monitor dimensions via Win32 `GetSystemMetrics`.
@@ -171,6 +186,244 @@ pub fn mascot_window_bounds(
         y,
         width,
         height,
+    }
+}
+
+/// Queries the work area and effective DPI for the monitor containing `rect`.
+pub fn work_area_for_rect(rect: &PhysicalRect) -> MonitorWorkArea {
+    // SAFETY: `MonitorFromRect` and `GetMonitorInfoW` operate on stack-initialized structs.
+    unsafe {
+        let rc = RECT {
+            left: rect.x,
+            top: rect.y,
+            right: rect.x + rect.width.max(1),
+            bottom: rect.y + rect.height.max(1),
+        };
+        let hmon = MonitorFromRect(&rc, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO {
+            cbSize: core::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(hmon, &mut info).as_bool() {
+            let mut dpi_x = 96u32;
+            let mut dpi_y = 96u32;
+            let _ = GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+            MonitorWorkArea {
+                left: info.rcWork.left,
+                top: info.rcWork.top,
+                right: info.rcWork.right,
+                bottom: info.rcWork.bottom,
+                dpi: dpi_x.max(96),
+            }
+        } else {
+            primary_work_area()
+        }
+    }
+}
+
+/// Captures the active text caret rect in physical screen coordinates (`GetGUIThreadInfo` + `ClientToScreen`),
+/// falling back to cursor position or focused window center (`P2-A1`).
+pub fn capture_caret_anchor_rect(hwnd: isize) -> PhysicalRect {
+    // SAFETY: Win32 thread/window/caret queries operate on stack-initialized structs and handle checks.
+    unsafe {
+        let target = HWND(hwnd as *mut core::ffi::c_void);
+        if hwnd != 0 && IsWindow(Some(target)).as_bool() {
+            let tid = GetWindowThreadProcessId(target, None);
+            if tid != 0 {
+                let mut gti = GUITHREADINFO {
+                    cbSize: core::mem::size_of::<GUITHREADINFO>() as u32,
+                    ..Default::default()
+                };
+                if GetGUIThreadInfo(tid, &mut gti).is_ok() {
+                    let caret_hwnd = if !gti.hwndCaret.is_invalid() {
+                        gti.hwndCaret
+                    } else {
+                        target
+                    };
+                    let cw = gti.rcCaret.right - gti.rcCaret.left;
+                    let ch = gti.rcCaret.bottom - gti.rcCaret.top;
+                    if cw >= 0 && ch > 0 {
+                        let mut pt = POINT {
+                            x: gti.rcCaret.left,
+                            y: gti.rcCaret.top,
+                        };
+                        if ClientToScreen(caret_hwnd, &mut pt).as_bool() {
+                            return PhysicalRect {
+                                x: pt.x,
+                                y: pt.y,
+                                width: cw.max(2),
+                                height: ch.max(18),
+                            };
+                        }
+                    }
+                }
+            }
+            let mut wrc = RECT::default();
+            if GetWindowRect(target, &mut wrc).is_ok() {
+                let mut cur = POINT::default();
+                if GetCursorPos(&mut cur).is_ok()
+                    && cur.x >= wrc.left
+                    && cur.x <= wrc.right
+                    && cur.y >= wrc.top
+                    && cur.y <= wrc.bottom
+                {
+                    return PhysicalRect {
+                        x: cur.x,
+                        y: cur.y,
+                        width: 4,
+                        height: 18,
+                    };
+                }
+                return PhysicalRect {
+                    x: wrc.left + (wrc.right - wrc.left) / 2,
+                    y: wrc.top + (wrc.bottom - wrc.top) / 3,
+                    width: 4,
+                    height: 18,
+                };
+            }
+        }
+        let mut cur = POINT::default();
+        if GetCursorPos(&mut cur).is_ok() {
+            return PhysicalRect {
+                x: cur.x,
+                y: cur.y,
+                width: 4,
+                height: 18,
+            };
+        }
+        let work = primary_work_area();
+        PhysicalRect {
+            x: work.left + work.width() / 2,
+            y: work.top + work.height() / 3,
+            width: 4,
+            height: 18,
+        }
+    }
+}
+
+/// Sends `Ctrl+Z` to `hwnd` to undo the last dictation batch (`P2-A4`).
+pub fn send_ctrl_z_to_window(hwnd: Option<isize>) -> Result<(), OsControlError> {
+    if let Some(h) = hwnd {
+        // SAFETY: `IsWindow` and `SetForegroundWindow` guard valid target HWND.
+        unsafe {
+            let w = HWND(h as *mut core::ffi::c_void);
+            if IsWindow(Some(w)).as_bool() {
+                let _ = SetForegroundWindow(w);
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+        }
+    }
+    let inputs = [
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_CONTROL,
+                    wScan: 0,
+                    dwFlags: Default::default(),
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY('Z' as u16),
+                    wScan: 0,
+                    dwFlags: Default::default(),
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY('Z' as u16),
+                    wScan: 0,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_CONTROL,
+                    wScan: 0,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+    ];
+    // SAFETY: `inputs` is a valid contiguous array of `INPUT` structs.
+    let sent = unsafe { SendInput(&inputs, core::mem::size_of::<INPUT>() as i32) };
+    if sent != inputs.len() as u32 {
+        return Err(OsControlError::Win32("SendInput Ctrl+Z failed".into()));
+    }
+    Ok(())
+}
+
+/// Board Frame 1 placement algorithm (`P2-A1`, `P2-A3`):
+/// - Below anchor with `12px` gap; flips above if `popup_h + 16` doesn't fit below and room above.
+/// - `x` centered on anchor and clamped `10px` from monitor work-area edges.
+/// - `tail_x` tracks anchor center, clamped `[18, popup_w - 18]`.
+/// - OS window expands by `shadow_pad` on every side so drop-shadow and tail are never clipped.
+pub fn place_popup_in_work_area(
+    work: &MonitorWorkArea,
+    anchor: PhysicalRect,
+    popup_w: i32,
+    popup_h: i32,
+    shadow_pad: i32,
+) -> PopupPlacement {
+    let scale = work.dpi.max(96) as f64 / 96.0;
+    let work_log_w = ((work.width() as f64) / scale).round() as i32;
+    let work_log_h = ((work.height() as f64) / scale).round() as i32;
+
+    let pw = popup_w.min((work_log_w - 20).max(160)).max(120);
+    let ph = popup_h.min((work_log_h - 24).max(100)).max(80);
+    let pad = shadow_pad.max(0);
+
+    let ax = ((anchor.x - work.left) as f64 / scale).round() as i32;
+    let ay = ((anchor.y - work.top) as f64 / scale).round() as i32;
+    let aw = (anchor.width.max(2) as f64 / scale).round() as i32;
+    let ah = (anchor.height.max(12) as f64 / scale).round() as i32;
+    let acx = ax + aw / 2;
+
+    let flipped_up = (ay + ah + ph + 16 > work_log_h) && (ay > ph + 16);
+    let max_x = (work_log_w - pw - 10).max(10);
+    let px = (acx - pw / 2).clamp(10, max_x);
+    let py = if flipped_up {
+        (ay - ph - 12).max(10)
+    } else {
+        (ay + ah + 12).min((work_log_h - ph - 10).max(10))
+    };
+
+    let tail_x = (acx - px).clamp(18, (pw - 18).max(18));
+
+    let win_x = work.left + ((px - pad) as f64 * scale).round() as i32;
+    let win_y = work.top + ((py - pad) as f64 * scale).round() as i32;
+    let win_w = ((pw + pad * 2) as f64 * scale).round() as i32;
+    let win_h = ((ph + pad * 2) as f64 * scale).round() as i32;
+
+    PopupPlacement {
+        win_x,
+        win_y,
+        win_w,
+        win_h,
+        popup_w: pw,
+        popup_h: ph,
+        shadow_pad: pad,
+        flipped_up,
+        tail_x,
+        dpi: work.dpi.max(96),
     }
 }
 
@@ -931,5 +1184,49 @@ mod tests {
             assert_eq!(inputs[4].Anonymous.ki.wScan, 0xD83D);
             assert_eq!(inputs[6].Anonymous.ki.wScan, 0xDE80);
         }
+    }
+
+    #[test]
+    fn board_v2_placement_flips_above_near_bottom_and_tracks_tail() {
+        let work = MonitorWorkArea {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+            dpi: 96,
+        };
+        let anchor_bottom = PhysicalRect {
+            x: 900,
+            y: 920,
+            width: 40,
+            height: 20,
+        };
+        let p = place_popup_in_work_area(&work, anchor_bottom, 300, 180, 24);
+        assert!(p.flipped_up);
+        assert_eq!(p.win_y + 24 + 180 + 12, anchor_bottom.y);
+        assert_eq!(p.tail_x, 150);
+    }
+
+    #[test]
+    fn board_v2_placement_clamps_near_right_edge_and_clamps_tail() {
+        let work = MonitorWorkArea {
+            left: 1920,
+            top: 0,
+            right: 3840,
+            bottom: 1080,
+            dpi: 144, // 150% DPI
+        };
+        let anchor_right = PhysicalRect {
+            x: 3820,
+            y: 200,
+            width: 10,
+            height: 24,
+        };
+        let p = place_popup_in_work_area(&work, anchor_right, 320, 220, 24);
+        assert!(!p.flipped_up);
+        // Right edge of popup (win_x + (pad + popup_w)*1.5) stays <= 3840 - 10*1.5
+        let popup_right = p.win_x + ((p.shadow_pad + p.popup_w) as f64 * 1.5).round() as i32;
+        assert!(popup_right <= 3840 - 15 + 2);
+        assert_eq!(p.tail_x, 320 - 18);
     }
 }

@@ -38,9 +38,24 @@ document.getElementById("act-settings")?.addEventListener("click", () => {
   void invoke("menu_action", { action: "settings" });
 });
 
+const menuCard = document.getElementById("menu-card");
+requestAnimationFrame(() => menuCard?.classList.add("on"));
+
+function closeWithExit(fn: () => void): void {
+  if (!menuCard) {
+    fn();
+    return;
+  }
+  menuCard.classList.remove("on");
+  menuCard.classList.add("closing");
+  setTimeout(fn, 180);
+}
+
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    void invoke("close_menu");
+    closeWithExit(() => {
+      void invoke("close_menu");
+    });
   }
 });
 

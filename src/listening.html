@@ -7,18 +7,46 @@
     <link rel="stylesheet" href="./listening.css" />
   </head>
   <body>
-    <main class="listen-card st-l" id="listen-card">
-      <div class="listen-top">
-        <span class="dot" aria-hidden="true"></span>
-        <span class="state-lbl" id="state-lbl">Live Dictating</span>
-        <span class="target-lbl" id="target-lbl"></span>
+    <main class="pop st-l" id="listen-card">
+      <span class="tl" id="tail" aria-hidden="true"></span>
+      <div class="ph">
+        <i class="mk s listen" id="ls-mk"><u></u><u></u></i>
+        <b id="state-lbl">Listening</b>
+        <em id="target-lbl"></em>
       </div>
-      <div class="live-text" id="live-text">Speak now...</div>
-      <div class="wv" id="waveform" aria-hidden="true"></div>
-      <div class="listen-foot">
-        <span class="hint" id="hint-lbl">Esc cancel</span>
+
+      <div id="wv-wrap" class="wv" aria-hidden="true"></div>
+
+      <div id="tx-wrap" class="tx" hidden>
+        <span id="committed-tx"></span><s id="pending-tx"></s><span class="cur"></span>
+      </div>
+
+      <p id="err-msg" class="err-msg" hidden></p>
+
+      <div id="ft-listen" class="ft">
+        <span class="kc" id="stop-kc">Ctrl Alt D</span>
+        <button class="link-btn" id="stop-btn" type="button">stop</button>
+        <span class="kc">Esc</span>
+        <span>cancel</span>
         <span class="lat-lbl" id="lat-lbl"></span>
-        <button class="stop-btn" id="stop-btn" type="button">Done</button>
+      </div>
+
+      <div id="ft-typing" class="ft" hidden>
+        <span>Grey words commit on the next word</span>
+        <span class="lat-lbl" id="lat-lbl-t"></span>
+      </div>
+
+      <div id="ft-error" class="ft" hidden>
+        <button class="b p" id="open-settings-btn" type="button">Open settings</button>
+        <button class="b" id="retry-btn" type="button">Retry</button>
+      </div>
+
+      <div id="ft-done" class="ft" hidden>
+        <button class="b" id="undo-btn" type="button">
+          <svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          Undo
+        </button>
+        <span class="kc">Ctrl Z</span>
       </div>
     </main>
     <script type="module" src="./listening.ts"></script>

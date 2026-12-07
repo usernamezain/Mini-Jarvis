@@ -305,6 +305,10 @@ Format: `YYYY-MM-DD | new ID | milestone | description | reason`
 2026-12-06 | M8-A6 | M8 | compose.write tool: the model drafts an email or message, typed into the focused field or Notes. Never presses Send, never submits a form | Auto-write
 2026-12-06 | W1-A1 | W1 | Wake phrase "Hey Pokey": opt-in, default OFF, local detection only, visible mic indicator, no audio stored or uploaded. After wake, listen with streaming STT, endpoint on silence, then run the tool flow | Voice commands
 2026-12-06 | W1-A2 | W1 | Engine benchmark: sherpa-onnx open-vocabulary keyword spotting, openWakeWord with a custom-trained model, Porcupine (check license and access-key terms). Report false accepts per hour, miss rate on the user's voice, idle CPU, memory. Record the idle-CPU budget with wake word ON in DECISIONS.md | Always-on mic cost
+2026-12-06 | P2-A1 | P2 | Placement algorithm from board frame 1: anchor rect on the monitor containing the anchor (work area), popup below with 12px gap, flip above if it does not fit, x centered on the anchor and clamped 10px from edges, tail tracks the anchor center | Popups at the cursor
+2026-12-06 | P2-A2 | P2 | Dictation popup re-places only when a word commits (not every frame). The OS window moves, CSS eases content over 280 ms. Measure and report flicker at 100%, 150%, 200% scaling and across two monitors | Smoothness risk
+2026-12-06 | P2-A3 | P2 | Popup windows are non-activating, transparent, always on top, created at final position, sized for popup plus shadow margin, destroyed after idle | Never steal focus
+2026-12-06 | P2-A4 | P2 | All board frames implemented: listening, typing live (pending word dim), thinking, answer with Markdown, error, done with Undo, mascot menu, voice command flow, mascot states idle, listening, thinking, speaking, success, error | Match the board
 
 ## 12. Corrections (append only)
 
@@ -330,3 +334,4 @@ Format: `YYYY-MM-DD | item ID | what was wrong | corrected statement`
 2026-12-07 | M5 | DONE | M5-A6/M5-A7 installed-app index, focus-existing, exact-match graceful WM_CLOSE, protected deny-list, non-activating confirm popup with per-app always allow | Ready for M8 tool calling
 2026-12-07 | M8 | DONE | Gemini function calling (app_open, app_close, compose_write) wired to Do mode with untrusted-screen isolation and never-send compose guarantee | Ready for W1 wake word
 2026-12-07 | W1 | DONE | Opt-in local Hey Pokey wake word (sherpa-onnx KeywordSpotter, default OFF, visible mic indicator, streaming STT endpoint -> tool flow) | Pending user desktop false-accept/CPU check
+2026-12-06 | P1-A1 | Anchor positions were not specified precisely | Refined by P2-A1 to P2-A3

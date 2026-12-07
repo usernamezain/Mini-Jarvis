@@ -62,8 +62,24 @@ let messages: ChatMessage[] = [];
 let resultCard: ResultCardSnapshot | null = null;
 let popupMode: "ask" | "do" = "ask";
 
+const panelMk = document.getElementById("panel-mk") as HTMLElement | null;
+const panelStatus = document.getElementById("panel-status") as HTMLElement | null;
+
+requestAnimationFrame(() => popupRoot?.classList.add("on"));
+
+function setPanelMascot(state: "" | "think" | "speak" | "ok" | "err", statusText?: string): void {
+  if (panelMk) {
+    panelMk.classList.remove("think", "speak", "ok", "err");
+    if (state) panelMk.classList.add(state);
+  }
+  if (panelStatus && statusText !== undefined) {
+    panelStatus.textContent = statusText;
+  }
+}
+
 function setPopupMode(mode: "ask" | "do"): void {
   popupMode = mode;
+  setPanelMascot("", mode === "do" ? "Do" : "Ask");
   if (input) {
     input.placeholder =
       mode === "do"
@@ -94,10 +110,11 @@ function syncActiveView(): void {
 
 function closeWithTransition(): void {
   if (popupRoot) {
+    popupRoot.classList.remove("on");
     popupRoot.classList.add("closing");
     window.setTimeout(() => {
       void getCurrentWindow().close();
-    }, 200);
+    }, 180);
   } else {
     void getCurrentWindow().close();
   }
@@ -120,7 +137,8 @@ function formatInline(escaped: string): string {
 }
 
 function renderMarkdownSafe(raw: string): string {
-  const escaped = escapeHtml(raw);
+  const clean = raw.replace(/(\*\*|`)[^*`]*$/, "");
+  const escaped = escapeHtml(clean);
   const segments = escaped.split(/```(?:[a-zA-Z0-9_-]+)?\n?([\s\S]*?)```/g);
   let html = "";
   for (let i = 0; i < segments.length; i += 1) {
@@ -205,11 +223,14 @@ function renderResultCard(): void {
   resAction.textContent = resultCard.action.toUpperCase();
 
   if (resultCard.streaming && !resultCard.text) {
+    setPanelMascot("think", "Thinking");
     resOut.innerHTML =
-      '<div class="loading-box"><span class="dt"><i></i><i></i><i></i></span><span class="loading-lbl">Pokey is thinking...</span></div><div class="sk-bar"></div>';
+      '<i class="sk" style="margin-top:6px"></i><i class="sk" style="width:80%"></i><i class="sk" style="width:55%"></i>';
   } else if (resultCard.error) {
+    setPanelMascot("err", "Error");
     resOut.textContent = friendlyError(resultCard.error, resultCard.error_message);
   } else {
+    setPanelMascot(resultCard.streaming ? "speak" : "ok", resultCard.streaming ? "Answering" : "Done");
     resOut.classList.add("md");
     resOut.innerHTML = renderMarkdownSafe(resultCard.text);
   }
@@ -250,13 +271,16 @@ function renderMessages(): void {
 
     if (m.role === "assistant" && streaming && isLast) {
       if (!m.text) {
+        setPanelMascot("think", "Thinking");
         bubble.innerHTML =
-          '<div class="loading-box"><span class="dt"><i></i><i></i><i></i></span><span class="loading-lbl">Pokey is thinking...</span></div><div class="sk-bar"></div>';
+          '<i class="sk" style="margin-top:4px"></i><i class="sk" style="width:80%"></i><i class="sk" style="width:55%"></i>';
       } else {
+        setPanelMascot("speak", "Answering");
         bubble.classList.add("cr", "md");
         bubble.innerHTML = renderMarkdownSafe(m.text);
       }
     } else if (m.role === "assistant") {
+      if (isLast && !m.error) setPanelMascot("ok", "Done");
       bubble.classList.add("md");
       bubble.innerHTML = renderMarkdownSafe(m.text);
     } else {
@@ -541,6 +565,13 @@ void listen("panel:open-settings", () => {
 
 void listen<"ask" | "do">("panel:mode", (event) => {
   setPopupMode(event.payload === "do" ? "do" : "ask");
+});
+
+void listen<{ flipped_up: boolean; tail_x: number }>("panel:placement", (event) => {
+  if (!popupRoot) return;
+  popupRoot.classList.toggle("up", event.payload.flipped_up);
+  popupRoot.style.setProperty("--tx", `${event.payload.tail_x}px`);
+  popupRoot.style.setProperty("--ox", `${event.payload.tail_x}px`);
 });
 
 void rehydrate().then(() =>

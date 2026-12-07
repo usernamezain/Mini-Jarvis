@@ -20,10 +20,11 @@ use mini_jarvis_os_control::app_control::{
     OpenAppOutcome,
 };
 use mini_jarvis_os_control::{
-    anchored_popup_bounds, apply_no_activate, capture_target_before_ui, capture_virtual_screen,
-    centered_window_bounds, crop_and_downscale_jpeg, encode_bmp_bytes, is_target_still_valid,
-    mascot_window_bounds, panel_window_bounds, primary_work_area, toast_window_bounds,
-    type_into_window_with_delay, CapturedScreen, CapturedTarget, FocusKind, PhysicalRect,
+    apply_no_activate, capture_caret_anchor_rect, capture_target_before_ui,
+    capture_virtual_screen, centered_window_bounds, crop_and_downscale_jpeg, encode_bmp_bytes,
+    is_target_still_valid, mascot_window_bounds, panel_window_bounds, place_popup_in_work_area,
+    primary_work_area, send_ctrl_z_to_window, toast_window_bounds, type_into_window_with_delay,
+    work_area_for_rect, CapturedScreen, CapturedTarget, FocusKind, PhysicalRect,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,14 +42,15 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tokio::sync::{oneshot, watch};
 
+const POPUP_SHADOW_PAD: i32 = 24;
 const MASCOT_LOGICAL_W: i32 = 280;
 const MASCOT_LOGICAL_H: i32 = 140;
-const MENU_LOGICAL_W: i32 = 224;
-const MENU_LOGICAL_H: i32 = 198;
-const LISTENING_LOGICAL_W: i32 = 284;
+const MENU_LOGICAL_W: i32 = 270;
+const MENU_LOGICAL_H: i32 = 268;
+const LISTENING_LOGICAL_W: i32 = 300;
 const LISTENING_LOGICAL_H: i32 = 148;
 const PANEL_LOGICAL_W: i32 = 360;
-const PANEL_LOGICAL_H: i32 = 300;
+const PANEL_LOGICAL_H: i32 = 310;
 const SETTINGS_LOGICAL_W: i32 = 430;
 const SETTINGS_LOGICAL_H: i32 = 560;
 const NOTES_LOGICAL_W: i32 = 540;
@@ -175,6 +177,10 @@ struct AppState {
     tts_cancel: Arc<AtomicBool>,
     pending_close_app: Mutex<Option<String>>,
     wake_word_running: Arc<AtomicBool>,
+    last_dictation_hwnd: Mutex<Option<isize>>,
+    last_listening_placement: Mutex<Option<PlacementPayload>>,
+    last_panel_placement: Mutex<Option<PlacementPayload>>,
+    panel_non_activating: AtomicBool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -203,14 +209,25 @@ struct ShortcutSummary {
     do_hotkey: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+struct PlacementPayload {
+    flipped_up: bool,
+    tail_x: i32,
+}
+
 #[derive(Debug, Clone, Serialize)]
 struct ListeningStatePayload {
     phase: String,
     target_title: Option<String>,
     live_text: Option<String>,
+    committed_text: Option<String>,
+    pending_word: Option<String>,
     first_word_ms: Option<u64>,
     mic_rms: Option<f32>,
     status_hint: Option<String>,
+    word_count: Option<usize>,
+    error_title: Option<String>,
+    error_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -334,35 +351,44 @@ fn open_popup_anchored(
     non_activating: bool,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let _ = capture_target_now(app);
+    let target = capture_target_now(app);
     if let Ok(mut p) = state.panel.lock() {
         p.touch();
     }
 
-    let work = primary_work_area();
-    let cfg = state
-        .config
-        .lock()
-        .map(|g| g.clone())
-        .unwrap_or_default();
-    let rect = match anchor_opt {
-        Some(anchor) => anchored_popup_bounds(&work, &anchor, PANEL_LOGICAL_W, PANEL_LOGICAL_H),
-        None => {
-            let mas = mascot_window_bounds(
-                &work,
-                cfg.dock_edge,
-                cfg.vertical_ratio,
-                MASCOT_LOGICAL_W,
-                MASCOT_LOGICAL_H,
-            );
-            panel_window_bounds(&work, &mas, cfg.dock_edge, PANEL_LOGICAL_W, PANEL_LOGICAL_H)
-        }
+    let anchor = anchor_opt.unwrap_or_else(|| {
+        target
+            .as_ref()
+            .map(|t| capture_caret_anchor_rect(t.hwnd))
+            .unwrap_or_else(|| capture_caret_anchor_rect(0))
+    });
+    let work = work_area_for_rect(&anchor);
+    let placement = place_popup_in_work_area(
+        &work,
+        anchor,
+        PANEL_LOGICAL_W,
+        PANEL_LOGICAL_H,
+        POPUP_SHADOW_PAD,
+    );
+    let pl_payload = PlacementPayload {
+        flipped_up: placement.flipped_up,
+        tail_x: placement.tail_x,
     };
+    if let Ok(mut g) = state.last_panel_placement.lock() {
+        *g = Some(pl_payload);
+    }
+    state
+        .panel_non_activating
+        .store(non_activating, Ordering::Relaxed);
 
     if let Some(panel) = app.get_webview_window("panel") {
-        let _ = panel.set_size(PhysicalSize::new(rect.width as u32, rect.height as u32));
-        let _ = panel.set_position(PhysicalPosition::new(rect.x, rect.y));
+        let _ = panel.set_size(PhysicalSize::new(
+            placement.win_w as u32,
+            placement.win_h as u32,
+        ));
+        let _ = panel.set_position(PhysicalPosition::new(placement.win_x, placement.win_y));
         let _ = panel.show();
+        let _ = app.emit_to("panel", "panel:placement", pl_payload);
         if non_activating {
             apply_no_activate_window(&panel);
         } else {
@@ -372,12 +398,14 @@ fn open_popup_anchored(
     }
 
     let scale = work.dpi.max(96) as f64 / 96.0;
-    let logical_x = rect.x as f64 / scale;
-    let logical_y = rect.y as f64 / scale;
+    let logical_x = placement.win_x as f64 / scale;
+    let logical_y = placement.win_y as f64 / scale;
+    let logical_w = (placement.popup_w + placement.shadow_pad * 2) as f64;
+    let logical_h = (placement.popup_h + placement.shadow_pad * 2) as f64;
 
     let mut builder = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
         .title("Pokey")
-        .inner_size(PANEL_LOGICAL_W as f64, PANEL_LOGICAL_H as f64)
+        .inner_size(logical_w, logical_h)
         .position(logical_x, logical_y)
         .visible(true)
         .decorations(false)
@@ -392,6 +420,7 @@ fn open_popup_anchored(
     if non_activating {
         apply_no_activate_window(&win);
     }
+    let _ = app.emit_to("panel", "panel:placement", pl_payload);
     Ok(())
 }
 
@@ -580,28 +609,34 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
         tokio::time::sleep(Duration::from_millis(16)).await;
         let state = app_h.state::<AppState>();
         let cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
-        let work = primary_work_area();
-        let mas = mascot_window_bounds(
+        let initial_anchor = target
+            .as_ref()
+            .map(|t| capture_caret_anchor_rect(t.hwnd))
+            .unwrap_or_else(|| capture_caret_anchor_rect(0));
+        let work = work_area_for_rect(&initial_anchor);
+        let placement = place_popup_in_work_area(
             &work,
-            cfg.dock_edge,
-            cfg.vertical_ratio,
-            MASCOT_LOGICAL_W,
-            MASCOT_LOGICAL_H,
-        );
-        let rect = panel_window_bounds(
-            &work,
-            &mas,
-            cfg.dock_edge,
+            initial_anchor,
             LISTENING_LOGICAL_W,
             LISTENING_LOGICAL_H,
+            POPUP_SHADOW_PAD,
         );
+        let pl_payload = PlacementPayload {
+            flipped_up: placement.flipped_up,
+            tail_x: placement.tail_x,
+        };
+        if let Ok(mut g) = state.last_listening_placement.lock() {
+            *g = Some(pl_payload);
+        }
         let scale = work.dpi.max(96) as f64 / 96.0;
+        let logical_w = (placement.popup_w + placement.shadow_pad * 2) as f64;
+        let logical_h = (placement.popup_h + placement.shadow_pad * 2) as f64;
 
         if let Ok(win) =
             WebviewWindowBuilder::new(&app_h, "listening", WebviewUrl::App("listening.html".into()))
                 .title("Mini Jarvis Listening")
-                .inner_size(LISTENING_LOGICAL_W as f64, LISTENING_LOGICAL_H as f64)
-                .position(rect.x as f64 / scale, rect.y as f64 / scale)
+                .inner_size(logical_w, logical_h)
+                .position(placement.win_x as f64 / scale, placement.win_y as f64 / scale)
                 .visible(true)
                 .decorations(false)
                 .transparent(true)
@@ -613,6 +648,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 .build()
         {
             apply_no_activate_window(&win);
+            let _ = app_h.emit_to("listening", "listening:placement", pl_payload);
         }
 
         // Enforce optional allow-list and password-field check before opening the mic.
@@ -663,9 +699,14 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                     phase: "listening".to_string(),
                     target_title: target_title.clone(),
                     live_text: None,
+                    committed_text: None,
+                    pending_word: None,
                     first_word_ms: None,
                     mic_rms: Some(0.0),
                     status_hint: Some("Loading speech model...".to_string()),
+                    word_count: None,
+                    error_title: None,
+                    error_message: None,
                 },
             );
 
@@ -729,12 +770,25 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
             let recorder = match MicRecorder::start() {
                 Ok(r) => r,
                 Err(e) => {
-                    if let Some(w) = app_h.get_webview_window("listening") {
-                        let _ = w.close();
-                    }
-                    let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                    let _ = app_h.emit_to("mascot", "mascot:state", "error");
                     state.dictation_active.store(false, Ordering::Relaxed);
-                    show_notice_toast(&app_h, "Microphone error", &e.to_string());
+                    let _ = app_h.emit_to(
+                        "listening",
+                        "listening:state",
+                        ListeningStatePayload {
+                            phase: "error".to_string(),
+                            target_title: target_title.clone(),
+                            live_text: None,
+                            committed_text: None,
+                            pending_word: None,
+                            first_word_ms: None,
+                            mic_rms: None,
+                            status_hint: None,
+                            word_count: None,
+                            error_title: Some("Mic blocked".to_string()),
+                            error_message: Some(e.to_string()),
+                        },
+                    );
                     return;
                 }
             };
@@ -761,15 +815,21 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                     phase: "listening".to_string(),
                     target_title: target_title.clone(),
                     live_text: None,
+                    committed_text: None,
+                    pending_word: None,
                     first_word_ms: None,
                     mic_rms: Some(0.0),
-                    status_hint: Some("Speak now...".to_string()),
+                    status_hint: Some("Listening".to_string()),
+                    word_count: None,
+                    error_title: None,
+                    error_message: None,
                 },
             );
 
             let session_start = Instant::now();
             let mut first_word_ms: Option<u64> = None;
             let mut committer = StreamingCommitter::new();
+            let mut committed_all = String::new();
             let mut last_partial = String::new();
             let mut empty_chunk_ticks: u32 = 0;
             let mut quiet_ticks: u32 = 0;
@@ -800,9 +860,14 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                                         phase: "listening".to_string(),
                                         target_title: target_title.clone(),
                                         live_text: if last_partial.is_empty() { None } else { Some(last_partial.clone()) },
+                                        committed_text: if committed_all.is_empty() { None } else { Some(committed_all.clone()) },
+                                        pending_word: None,
                                         first_word_ms,
                                         mic_rms: Some(0.0),
                                         status_hint: Some("No mic audio — check Windows input device".to_string()),
+                                        word_count: None,
+                                        error_title: None,
+                                        error_message: None,
                                     },
                                 );
                             }
@@ -839,9 +904,18 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                             }
                         }
 
-                        if !delta.is_empty() && first_word_ms.is_none() {
-                            first_word_ms = Some(session_start.elapsed().as_millis() as u64);
+                        if !delta.is_empty() {
+                            committed_all.push_str(&delta);
+                            if first_word_ms.is_none() {
+                                first_word_ms = Some(session_start.elapsed().as_millis() as u64);
+                            }
                         }
+
+                        let pending_word = if is_endpoint {
+                            None
+                        } else {
+                            partial_text.split_whitespace().last().map(ToString::to_string)
+                        };
 
                         let text_changed = partial_text != last_partial || !delta.is_empty();
                         if text_changed || tick_count.is_multiple_of(2) {
@@ -849,7 +923,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                             let hint = if first_word_ms.is_none() && quiet_ticks >= 35 {
                                 Some("Mic very quiet — check input device".to_string())
                             } else {
-                                Some("Speak now...".to_string())
+                                Some("Listening".to_string())
                             };
                             let _ = app_h.emit_to(
                                 "listening",
@@ -858,9 +932,14 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                                     phase: "listening".to_string(),
                                     target_title: target_title.clone(),
                                     live_text: Some(partial_text),
+                                    committed_text: if committed_all.is_empty() { None } else { Some(committed_all.clone()) },
+                                    pending_word,
                                     first_word_ms,
                                     mic_rms: Some(rms),
                                     status_hint: hint,
+                                    word_count: None,
+                                    error_title: None,
+                                    error_message: None,
                                 },
                             );
                         }
@@ -874,6 +953,27 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                                         let _ = tokio::task::spawn_blocking(move || {
                                             type_into_window_with_delay(Some(hwnd), &delta, 0, &cancel_flag, |_, _| {})
                                         }).await;
+                                        // P2-A2: re-place listening popup only when a word commits.
+                                        let new_anchor = capture_caret_anchor_rect(t.hwnd);
+                                        let w = work_area_for_rect(&new_anchor);
+                                        let np = place_popup_in_work_area(
+                                            &w,
+                                            new_anchor,
+                                            LISTENING_LOGICAL_W,
+                                            LISTENING_LOGICAL_H,
+                                            POPUP_SHADOW_PAD,
+                                        );
+                                        if let Some(lw) = app_h.get_webview_window("listening") {
+                                            let _ = lw.set_position(PhysicalPosition::new(np.win_x, np.win_y));
+                                            let _ = app_h.emit_to(
+                                                "listening",
+                                                "listening:placement",
+                                                PlacementPayload {
+                                                    flipped_up: np.flipped_up,
+                                                    tail_x: np.tail_x,
+                                                },
+                                            );
+                                        }
                                     }
                                 }
                                 _ => {
@@ -900,6 +1000,7 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 };
                 let tail = committer.flush_utterance(&final_text);
                 if !tail.is_empty() {
+                    committed_all.push_str(&tail);
                     match &target {
                         Some(t) if matches!(t.focus_kind, FocusKind::Editable | FocusKind::Uncertain) => {
                             if is_target_still_valid(t.hwnd) {
@@ -917,7 +1018,43 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 }
             }
 
+            let words_typed = committed_all.split_whitespace().count();
+            if !state.dictation_cancel.load(Ordering::Relaxed) && words_typed > 0 {
+                if let Ok(mut lh) = state.last_dictation_hwnd.lock() {
+                    *lh = target.as_ref().map(|t| t.hwnd);
+                }
+                let _ = app_h.emit_to("mascot", "mascot:state", "success");
+                let _ = app_h.emit_to(
+                    "listening",
+                    "listening:state",
+                    ListeningStatePayload {
+                        phase: "done".to_string(),
+                        target_title: target_title.clone(),
+                        live_text: None,
+                        committed_text: None,
+                        pending_word: None,
+                        first_word_ms,
+                        mic_rms: Some(0.0),
+                        status_hint: None,
+                        word_count: Some(words_typed),
+                        error_title: None,
+                        error_message: None,
+                    },
+                );
+                state.dictation_active.store(false, Ordering::Relaxed);
+                tokio::time::sleep(Duration::from_millis(1600)).await;
+                let _ = app_h.emit_to("listening", "listening:closing", ());
+                tokio::time::sleep(Duration::from_millis(180)).await;
+                if let Some(w) = app_h.get_webview_window("listening") {
+                    let _ = w.close();
+                }
+                let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                return;
+            }
+
             if let Some(w) = app_h.get_webview_window("listening") {
+                let _ = app_h.emit_to("listening", "listening:closing", ());
+                tokio::time::sleep(Duration::from_millis(180)).await;
                 let _ = w.close();
             }
             let _ = app_h.emit_to("mascot", "mascot:listening", false);
@@ -964,9 +1101,14 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 phase: "transcribing".to_string(),
                 target_title: target_title.clone(),
                 live_text: None,
+                committed_text: None,
+                pending_word: None,
                 first_word_ms: None,
                 mic_rms: Some(0.0),
                 status_hint: Some("Transcribing...".to_string()),
+                word_count: None,
+                error_title: None,
+                error_message: None,
             },
         );
 
@@ -1201,7 +1343,12 @@ fn menu_action(app: tauri::AppHandle, action: String) {
 }
 
 #[tauri::command]
-fn listening_ready(state: tauri::State<'_, AppState>) -> ListeningStatePayload {
+fn listening_ready(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> ListeningStatePayload {
+    if let Ok(g) = state.last_listening_placement.lock()
+        && let Some(pl) = *g
+    {
+        let _ = app.emit_to("listening", "listening:placement", pl);
+    }
     let phase = state
         .dictation_phase
         .lock()
@@ -1216,9 +1363,35 @@ fn listening_ready(state: tauri::State<'_, AppState>) -> ListeningStatePayload {
         phase,
         target_title,
         live_text: None,
+        committed_text: None,
+        pending_word: None,
         first_word_ms: None,
         mic_rms: None,
         status_hint: None,
+        word_count: None,
+        error_title: None,
+        error_message: None,
+    }
+}
+
+#[tauri::command]
+fn retry_dictation(app: tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("listening") {
+        let _ = w.close();
+    }
+    let app_h = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        trigger_dictate(&app_h, true);
+    });
+}
+
+#[tauri::command]
+fn undo_last_dictation(app: tauri::AppHandle, state: tauri::State<'_, AppState>) {
+    let hwnd = state.last_dictation_hwnd.lock().ok().and_then(|g| *g);
+    let _ = send_ctrl_z_to_window(hwnd);
+    if let Some(w) = app.get_webview_window("listening") {
+        let _ = w.close();
     }
 }
 
@@ -1586,11 +1759,11 @@ fn open_confirm_close_window(app: &tauri::AppHandle, proc_name: String) -> Resul
         MASCOT_LOGICAL_W,
         MASCOT_LOGICAL_H,
     );
-    let rect = panel_window_bounds(&work, &mas, cfg.dock_edge, 280, 146);
+    let rect = panel_window_bounds(&work, &mas, cfg.dock_edge, 310, 218);
     let scale = work.dpi.max(96) as f64 / 96.0;
     let win = WebviewWindowBuilder::new(app, "confirm", WebviewUrl::App("confirm.html".into()))
         .title("Confirm Close")
-        .inner_size(280.0, 146.0)
+        .inner_size(310.0, 218.0)
         .position(rect.x as f64 / scale, rect.y as f64 / scale)
         .visible(true)
         .decorations(false)
@@ -1951,15 +2124,17 @@ fn spawn_wake_word_loop(app: tauri::AppHandle) {
 
 #[tauri::command]
 fn panel_ready(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> bool {
-    let cfg = state
-        .config
-        .lock()
-        .map(|g| g.clone())
-        .unwrap_or_default();
-    position_panel(&app, &cfg);
+    if let Ok(g) = state.last_panel_placement.lock()
+        && let Some(pl) = *g
+    {
+        let _ = app.emit_to("panel", "panel:placement", pl);
+    }
+    let non_act = state.panel_non_activating.load(Ordering::Relaxed);
     if let Some(win) = app.get_webview_window("panel") {
         let _ = win.show();
-        let _ = win.set_focus();
+        if !non_act {
+            let _ = win.set_focus();
+        }
     }
     let mut open_settings = false;
     if let Ok(mut p) = state.panel.lock() {
@@ -2847,6 +3022,10 @@ fn main() {
             tts_cancel: Arc::new(AtomicBool::new(false)),
             pending_close_app: Mutex::new(None),
             wake_word_running: Arc::new(AtomicBool::new(false)),
+            last_dictation_hwnd: Mutex::new(None),
+            last_listening_placement: Mutex::new(None),
+            last_panel_placement: Mutex::new(None),
+            panel_non_activating: AtomicBool::new(false),
         })
         .register_uri_scheme_protocol("capture", |ctx, _req| {
             let state = ctx.app_handle().state::<AppState>();
@@ -2968,6 +3147,8 @@ fn main() {
             menu_ready,
             menu_action,
             listening_ready,
+            retry_dictation,
+            undo_last_dictation,
             stop_dictation,
             cancel_dictation,
             open_settings,

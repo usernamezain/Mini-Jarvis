@@ -44,9 +44,17 @@ body {
 
 .sel {
   position: fixed;
-  box-shadow: 0 0 0 9999px #05050acc;
+  border: 2px solid var(--ac);
+  box-shadow: 0 0 0 9999px #05050acc, 0 0 18px #8fa6ff66;
   border-radius: 6px;
   z-index: 2;
+  animation: sel-gl 1.6s ease-in-out infinite;
+}
+
+@keyframes sel-gl {
+  50% {
+    box-shadow: 0 0 0 9999px #05050acc, 0 0 22px #8fa6ffaa;
+  }
 }
 
 .sel.active ~ .scrim,
@@ -105,24 +113,74 @@ body.has-sel .scrim {
   white-space: nowrap;
 }
 
-.tb,
+.tb {
+  position: fixed;
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  white-space: nowrap;
+  z-index: 3;
+  border-radius: 14px;
+  background: #1b1b22f2;
+  border: 1px solid #34343f;
+  box-shadow: 0 20px 50px #000b;
+  backdrop-filter: blur(16px);
+  opacity: 0;
+  transform: scale(0.9) translateY(var(--dy, 8px));
+  transform-origin: var(--ox, 50%) var(--oy, 0);
+  transition: opacity 0.22s, transform 0.45s var(--sp);
+  pointer-events: none;
+}
+
+.tb.on {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.tb.up {
+  --dy: -8px;
+  --oy: 100%;
+}
+
+.tl {
+  position: absolute;
+  left: var(--tx, 50%);
+  top: -7px;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  border-radius: 3px;
+  background: #1b1b22;
+  border: 1px solid #34343f;
+  border-right: 0;
+  border-bottom: 0;
+  transform: rotate(45deg);
+}
+
+.tb.up .tl {
+  top: auto;
+  bottom: -7px;
+  border: 1px solid #34343f;
+  border-left: 0;
+  border-top: 0;
+}
+
 .ask-form {
   position: absolute;
   left: 0;
-  top: calc(100% + 10px);
+  top: calc(100% + 12px);
   display: flex;
   gap: 6px;
   white-space: nowrap;
   z-index: 3;
 }
 
-.tb.up,
 .ask-form.up {
   top: auto;
-  bottom: calc(100% + 10px);
+  bottom: calc(100% + 12px);
 }
 
-.tb.rt,
 .ask-form.rt {
   left: auto;
   right: 0;

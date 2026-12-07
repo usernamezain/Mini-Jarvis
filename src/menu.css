@@ -3,11 +3,12 @@
   --s1: #131318;
   --s2: #1c1c23;
   --ln: #2b2b34;
+  --bd: #34343f;
   --tx: #ececf2;
   --mu: #8d8d9b;
   --ac: #8fa6ff;
   --ac2: #c3cfff;
-  --r: 12px;
+  --r: 14px;
   --rs: 10px;
   --sp: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ez: cubic-bezier(0.22, 1, 0.36, 1);
@@ -30,7 +31,7 @@ body {
 }
 
 body {
-  padding: 6px;
+  padding: 20px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -38,51 +39,63 @@ body {
 
 .menu-card {
   width: 100%;
-  background: rgba(19, 19, 24, 0.96);
-  border: 1px solid var(--ln);
+  background: #1b1b22f2;
+  border: 1px solid var(--bd);
   border-radius: var(--r);
   padding: 6px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 20px 50px #000b;
+  backdrop-filter: blur(16px);
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  animation: pop-in 240ms var(--sp) both;
+  gap: 2px;
+  opacity: 0;
+  transform-origin: 100% 50%;
+  transform: translateX(18px) scale(0.92);
+  transition: opacity 220ms var(--ez), transform 450ms var(--sp);
 }
 
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: scale(0.92) translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
+.menu-card.on {
+  opacity: 1;
+  transform: none;
+}
+
+.menu-card.closing {
+  opacity: 0;
+  transform: translateX(18px) scale(0.92);
+  transition: opacity 180ms ease-in, transform 180ms ease-in;
 }
 
 .menu-item {
   width: 100%;
-  border: 1px solid transparent;
-  background: transparent;
+  border: 0;
+  background: none;
   color: var(--tx);
   border-radius: var(--rs);
-  padding: 7px 9px;
+  padding: 9px 10px;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   cursor: pointer;
   font: inherit;
-  transition: background 140ms var(--ez), border-color 140ms var(--ez), transform 180ms var(--sp);
+  opacity: 0;
+  transform: translateX(14px);
+  transition: opacity 250ms var(--ez), transform 450ms var(--sp), background 200ms;
 }
 
-.menu-item:hover {
-  background: var(--s2);
-  border-color: var(--ln);
-  transform: translateX(2px);
+.menu-card.on .menu-item {
+  opacity: 1;
+  transform: none;
+  transition-delay: calc(var(--n, 0) * 55ms);
+}
+
+.menu-card.on .menu-item:hover {
+  background: #2a2a35;
+  transform: translateX(4px);
+  transition-delay: 0s;
 }
 
 .menu-item:active {
-  transform: scale(0.98);
+  transform: scale(0.96);
 }
 
 .ico {
@@ -119,12 +132,13 @@ body {
 }
 
 .kbd {
-  font: 10px/1 "Consolas", monospace;
-  color: var(--mu);
-  background: var(--bg);
-  border: 1px solid var(--ln);
+  font: 11px/1 "Segoe UI", system-ui, sans-serif;
+  color: var(--tx);
+  background: #101015;
+  border: 1px solid var(--bd);
+  border-bottom-width: 3px;
   border-radius: 6px;
-  padding: 3px 5px;
+  padding: 1px 6px;
 }
 
 .menu-sep {

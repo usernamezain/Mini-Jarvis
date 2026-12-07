@@ -28,6 +28,23 @@ void invoke<OverlayBounds>("get_overlay_bounds").then((b) => {
   physH = b.height;
 });
 
+function placeToolbar(x: number, y: number, w: number, h: number): void {
+  if (!tb) return;
+  const tw = tb.offsetWidth || 320;
+  const th = tb.offsetHeight || 50;
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const up = y + h + th + 16 > H && y > th + 16;
+  const left = Math.min(Math.max(x + w / 2 - tw / 2, 10), Math.max(10, W - tw - 10));
+  const top = up ? Math.max(10, y - th - 12) : Math.min(H - th - 10, y + h + 12);
+  const tail = Math.min(Math.max(x + w / 2 - left, 18), Math.max(18, tw - 18));
+  tb.classList.toggle("up", up);
+  tb.style.left = `${left}px`;
+  tb.style.top = `${top}px`;
+  tb.style.setProperty("--tx", `${tail}px`);
+  tb.style.setProperty("--ox", `${tail}px`);
+}
+
 function updateSelection(x: number, y: number, w: number, h: number): void {
   rect = { x, y, w, h };
   if (!sel || !dm || !tb) return;
@@ -43,10 +60,9 @@ function updateSelection(x: number, y: number, w: number, h: number): void {
   const scaleY = physH / Math.max(1, window.innerHeight);
   dm.textContent = `${Math.round(w * scaleX)} × ${Math.round(h * scaleY)}`;
 
-  const flipUp = y + h + 60 > window.innerHeight;
+  const flipUp = y + h + 66 > window.innerHeight && y > 66;
   const alignRight = x > window.innerWidth / 2;
-  tb.classList.toggle("up", flipUp);
-  tb.classList.toggle("rt", alignRight);
+  placeToolbar(x, y, w, h);
   askForm?.classList.toggle("up", flipUp);
   askForm?.classList.toggle("rt", alignRight);
 }
