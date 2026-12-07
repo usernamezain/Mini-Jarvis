@@ -273,7 +273,7 @@ where
 
     let arch_clone = archive_path.clone();
     let dir_clone = dest_dir.to_path_buf();
-    let extract_res = tokio::task::spawn_blocking(move || -> Result<(), AiError> {
+    tokio::task::spawn_blocking(move || -> Result<(), AiError> {
         let file = std::fs::File::open(&arch_clone).map_err(|e| AiError::Provider(e.to_string()))?;
         let bz = bzip2_rs::DecoderReader::new(std::io::BufReader::new(file));
         let mut archive = tar::Archive::new(bz);
@@ -299,8 +299,7 @@ where
         Ok(())
     })
     .await
-    .map_err(|e| AiError::Provider(e.to_string()))?;
-    extract_res
+    .map_err(|e| AiError::Provider(e.to_string()))?
 }
 
 fn map_kws_entry(fname: &str) -> Option<&'static str> {
