@@ -875,9 +875,8 @@ impl ParakeetOfflineEngine {
             let stream = self.recognizer.create_stream();
             stream.accept_waveform(16_000, samples_16k);
             self.recognizer.decode(&stream);
-            let text = self
-                .recognizer
-                .get_result(&stream)
+            let text = stream
+                .get_result()
                 .map(|r| r.text.trim().to_string())
                 .unwrap_or_default();
             Ok(text)
