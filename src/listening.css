@@ -150,9 +150,14 @@ body {
   transition: height 140ms var(--ez), opacity 140ms;
 }
 
-.listen-card.st-l .wv i {
+.listen-card.st-l .wv:not(.live-rms) i {
   animation: wv-listen 0.85s ease-in-out infinite alternate;
   animation-delay: calc(var(--i) * -35ms);
+}
+
+.listen-card.st-l .wv.live-rms i {
+  animation: none;
+  transition: height 90ms var(--ez), opacity 90ms;
 }
 
 .listen-card.st-t .wv i {

@@ -6,6 +6,8 @@ interface ListeningStatePayload {
   target_title?: string | null;
   live_text?: string | null;
   first_word_ms?: number | null;
+  mic_rms?: number | null;
+  status_hint?: string | null;
 }
 
 const card = document.getElementById("listen-card") as HTMLElement | null;
@@ -25,6 +27,28 @@ if (wv && wv.childElementCount === 0) {
   }
 }
 
+function updateWaveform(rms: number | null | undefined): void {
+  if (!wv) return;
+  if (typeof rms !== "number") {
+    wv.classList.remove("live-rms");
+    return;
+  }
+  wv.classList.add("live-rms");
+  const norm = Math.min(1, Math.pow(Math.max(0, rms) * 14, 0.72));
+  const bars = wv.children;
+  const mid = (bars.length - 1) / 2;
+  const t = performance.now() / 160;
+  for (let i = 0; i < bars.length; i += 1) {
+    const bar = bars[i] as HTMLElement;
+    const dist = Math.abs(i - mid) / (mid || 1);
+    const env = Math.max(0.25, 1 - dist * 0.65);
+    const ripple = 0.65 + 0.35 * Math.sin(t + i * 0.65);
+    const h = 4 + norm * 20 * env * ripple;
+    bar.style.height = `${h.toFixed(1)}px`;
+    bar.style.opacity = (0.35 + norm * 0.65).toFixed(2);
+  }
+}
+
 function applyState(payload: ListeningStatePayload): void {
   const isTranscribing = payload.phase === "transcribing";
   card?.classList.toggle("st-l", !isTranscribing);
@@ -35,8 +59,16 @@ function applyState(payload: ListeningStatePayload): void {
   if (targetLbl) {
     targetLbl.textContent = payload.target_title?.trim() || "Notes fallback";
   }
-  if (liveTextEl && typeof payload.live_text === "string") {
-    liveTextEl.textContent = payload.live_text.trim() || "Speak now...";
+  if (liveTextEl) {
+    const txt = payload.live_text?.trim();
+    const hint = payload.status_hint?.trim();
+    if (txt) {
+      liveTextEl.textContent = txt;
+    } else if (hint) {
+      liveTextEl.textContent = hint;
+    } else if (typeof payload.live_text === "string") {
+      liveTextEl.textContent = "Speak now...";
+    }
   }
   if (latLbl && typeof payload.first_word_ms === "number") {
     latLbl.textContent = `1st word ${payload.first_word_ms} ms`;
@@ -47,6 +79,7 @@ function applyState(payload: ListeningStatePayload): void {
   if (stopBtn) {
     stopBtn.disabled = isTranscribing;
   }
+  updateWaveform(isTranscribing ? null : payload.mic_rms);
 }
 
 stopBtn?.addEventListener("click", () => {

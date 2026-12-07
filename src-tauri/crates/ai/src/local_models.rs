@@ -496,14 +496,20 @@ impl StreamingSttEngine {
                 }
             }
             let mut config = sherpa_onnx::OnlineRecognizerConfig::default();
+            config.feat_config.sample_rate = 16_000;
+            config.feat_config.feature_dim = 80;
             config.model_config.transducer.encoder = Some(encoder.to_string_lossy().into_owned());
             config.model_config.transducer.decoder = Some(decoder.to_string_lossy().into_owned());
             config.model_config.transducer.joiner = Some(joiner.to_string_lossy().into_owned());
             config.model_config.tokens = Some(tokens.to_string_lossy().into_owned());
             config.model_config.num_threads = 2;
             config.model_config.provider = Some("cpu".to_string());
+            config.model_config.debug = false;
             config.decoding_method = Some("greedy_search".to_string());
             config.enable_endpoint = true;
+            config.rule1_min_trailing_silence = 2.4;
+            config.rule2_min_trailing_silence = 1.2;
+            config.rule3_min_utterance_length = 20.0;
 
             let recognizer = sherpa_onnx::OnlineRecognizer::create(&config).ok_or_else(|| {
                 AiError::Provider("sherpa-onnx OnlineRecognizer::create failed".into())

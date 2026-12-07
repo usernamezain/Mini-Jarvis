@@ -209,6 +209,8 @@ struct ListeningStatePayload {
     target_title: Option<String>,
     live_text: Option<String>,
     first_word_ms: Option<u64>,
+    mic_rms: Option<f32>,
+    status_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -654,6 +656,19 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
         let target_title = target.as_ref().map(|t| t.title.clone());
 
         if !cfg.accurate_dictation_mode {
+            let _ = app_h.emit_to(
+                "listening",
+                "listening:state",
+                ListeningStatePayload {
+                    phase: "listening".to_string(),
+                    target_title: target_title.clone(),
+                    live_text: None,
+                    first_word_ms: None,
+                    mic_rms: Some(0.0),
+                    status_hint: Some("Loading speech model...".to_string()),
+                },
+            );
+
             // S1 Live Streaming Dictation (sherpa-onnx streaming transducer)
             let model_dir = match ensure_streaming_stt_models(&models_dir()).await {
                 Ok(d) => d,
@@ -667,6 +682,15 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                     return;
                 }
             };
+
+            if state.dictation_cancel.load(Ordering::Relaxed) {
+                if let Some(w) = app_h.get_webview_window("listening") {
+                    let _ = w.close();
+                }
+                let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                state.dictation_active.store(false, Ordering::Relaxed);
+                return;
+            }
 
             let stt_arc = state.streaming_stt_engine.clone();
             let stt_ts_arc = state.streaming_stt_last_used.clone();
@@ -682,6 +706,15 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 Ok(())
             })
             .await;
+
+            if state.dictation_cancel.load(Ordering::Relaxed) {
+                if let Some(w) = app_h.get_webview_window("listening") {
+                    let _ = w.close();
+                }
+                let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                state.dictation_active.store(false, Ordering::Relaxed);
+                return;
+            }
 
             if !matches!(load_res, Ok(Ok(()))) {
                 if let Some(w) = app_h.get_webview_window("listening") {
@@ -721,10 +754,26 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 return;
             };
 
+            let _ = app_h.emit_to(
+                "listening",
+                "listening:state",
+                ListeningStatePayload {
+                    phase: "listening".to_string(),
+                    target_title: target_title.clone(),
+                    live_text: None,
+                    first_word_ms: None,
+                    mic_rms: Some(0.0),
+                    status_hint: Some("Speak now...".to_string()),
+                },
+            );
+
             let session_start = Instant::now();
             let mut first_word_ms: Option<u64> = None;
             let mut committer = StreamingCommitter::new();
             let mut last_partial = String::new();
+            let mut empty_chunk_ticks: u32 = 0;
+            let mut quiet_ticks: u32 = 0;
+            let mut tick_count: u32 = 0;
             let mut stop_rx = stop_rx;
             let mut interval = tokio::time::interval(Duration::from_millis(80));
             let max_deadline = tokio::time::sleep(Duration::from_secs(60));
@@ -738,10 +787,34 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                         if state.dictation_cancel.load(Ordering::Relaxed) {
                             break;
                         }
+                        tick_count = tick_count.wrapping_add(1);
                         let chunk = recorder.take_new_16k_mono();
+                        let rms = recorder.live_rms();
                         if chunk.is_empty() {
+                            empty_chunk_ticks = empty_chunk_ticks.saturating_add(1);
+                            if empty_chunk_ticks >= 16 && tick_count.is_multiple_of(4) {
+                                let _ = app_h.emit_to(
+                                    "listening",
+                                    "listening:state",
+                                    ListeningStatePayload {
+                                        phase: "listening".to_string(),
+                                        target_title: target_title.clone(),
+                                        live_text: if last_partial.is_empty() { None } else { Some(last_partial.clone()) },
+                                        first_word_ms,
+                                        mic_rms: Some(0.0),
+                                        status_hint: Some("No mic audio — check Windows input device".to_string()),
+                                    },
+                                );
+                            }
                             continue;
                         }
+                        empty_chunk_ticks = 0;
+                        if rms < 0.0015 {
+                            quiet_ticks = quiet_ticks.saturating_add(1);
+                        } else {
+                            quiet_ticks = 0;
+                        }
+
                         let (partial_text, is_endpoint) = {
                             let guard = state.streaming_stt_engine.lock();
                             if let Ok(g) = guard && let Some(eng) = g.as_ref() {
@@ -770,8 +843,14 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                             first_word_ms = Some(session_start.elapsed().as_millis() as u64);
                         }
 
-                        if partial_text != last_partial || !delta.is_empty() {
+                        let text_changed = partial_text != last_partial || !delta.is_empty();
+                        if text_changed || tick_count.is_multiple_of(2) {
                             last_partial = partial_text.clone();
+                            let hint = if first_word_ms.is_none() && quiet_ticks >= 35 {
+                                Some("Mic very quiet — check input device".to_string())
+                            } else {
+                                Some("Speak now...".to_string())
+                            };
                             let _ = app_h.emit_to(
                                 "listening",
                                 "listening:state",
@@ -780,6 +859,8 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                                     target_title: target_title.clone(),
                                     live_text: Some(partial_text),
                                     first_word_ms,
+                                    mic_rms: Some(rms),
+                                    status_hint: hint,
                                 },
                             );
                         }
@@ -884,6 +965,8 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 target_title: target_title.clone(),
                 live_text: None,
                 first_word_ms: None,
+                mic_rms: Some(0.0),
+                status_hint: Some("Transcribing...".to_string()),
             },
         );
 
@@ -1134,6 +1217,8 @@ fn listening_ready(state: tauri::State<'_, AppState>) -> ListeningStatePayload {
         target_title,
         live_text: None,
         first_word_ms: None,
+        mic_rms: None,
+        status_hint: None,
     }
 }
 
