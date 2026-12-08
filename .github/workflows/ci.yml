@@ -30,7 +30,13 @@ jobs:
         uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: src-tauri
-          prefix-key: "v3-sherpa"
+          prefix-key: "v4-sherpa"
+
+      - name: Ensure fresh sherpa-onnx-sys native libs
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue src-tauri/target/*/build/sherpa-onnx-sys-*
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue src-tauri/target/*/.fingerprint/sherpa-onnx-sys-*
 
       - name: Cache ML models
         uses: actions/cache@v6.1.0
@@ -93,7 +99,13 @@ jobs:
         uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: src-tauri
-          prefix-key: "v3-sherpa"
+          prefix-key: "v4-sherpa"
+
+      - name: Ensure fresh sherpa-onnx-sys native libs
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue src-tauri/target/*/build/sherpa-onnx-sys-*
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue src-tauri/target/*/.fingerprint/sherpa-onnx-sys-*
           key: all-features
 
       - name: Cache ML models
