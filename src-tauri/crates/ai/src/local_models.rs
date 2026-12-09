@@ -689,7 +689,7 @@ impl KokoroTtsEngine {
                 ));
             }
 
-            static ORT_ENV: std::sync::OnceLock<std::sync::Arc<ort::environment::Environment>> =
+            static ORT_ENV: std::sync::OnceLock<ort::environment::Environment> =
                 std::sync::OnceLock::new();
             let env = if let Some(existing) = ORT_ENV.get() {
                 existing.clone()
