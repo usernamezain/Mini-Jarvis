@@ -435,6 +435,8 @@ pub fn tts_feature_enabled() -> bool {
 pub enum AgentToolCall {
     AppOpen { name: String },
     AppClose { name: String },
+    OpenUrl { url: String },
+    WebSearch { query: String },
     ComposeWrite { text: String },
     Reply { text: String },
 }
@@ -465,6 +467,18 @@ fn parse_tool_response(raw_json: &str) -> Result<AgentToolCall, AiError> {
                     let app = args.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
                     if !app.is_empty() {
                         return Ok(AgentToolCall::AppClose { name: app });
+                    }
+                }
+                "open_url" => {
+                    let url = args.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    if !url.is_empty() {
+                        return Ok(AgentToolCall::OpenUrl { url });
+                    }
+                }
+                "web_search" => {
+                    let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    if !query.is_empty() {
+                        return Ok(AgentToolCall::WebSearch { query });
                     }
                 }
                 "compose_write" => {
@@ -510,11 +524,13 @@ pub async fn run_do_command<T: SseTransport>(
         installed_apps_hint.iter().take(40).cloned().collect::<Vec<_>>().join(", ")
     };
     let sys = format!(
-        "You are Pokey's command router. Choose one tool when the user wants to open an app, close an app, or write/draft an email or message. \
-         Installed apps hint: [{hint}]. \
-         For 'new note' or 'open notes', call app_open with name 'new note'. \
-         For writing/drafting an email or message, call compose_write with the clean body text (never include a Send action). \
-         Only reply with plain text if no tool applies."
+        "You are Pokey Do, a smart Windows desktop assistant. Choose the best tool for the user's request: \
+         - app_open: open or focus a Windows app (Installed apps hint: [{hint}]), or 'new note' for Pokey Notes. \
+         - app_close: gracefully close a running app by name. \
+         - open_url: open a website or URL (include https://). \
+         - web_search: search the web on Google for a query when the user asks to look up, search, or find something online. \
+         - compose_write: draft an email, message, or text into the user's focused field or Notes (never send). \
+         If the user asks a general question (facts, math, definitions, explanations, advice), answer directly in 1-3 clear, natural spoken sentences without calling a tool."
     );
     let body = json!({
         "system_instruction": { "parts": [{ "text": sys }] },
@@ -541,6 +557,28 @@ pub async fn run_do_command<T: SseTransport>(
                             "name": { "type": "STRING", "description": "Exact application name to close" }
                         },
                         "required": ["name"]
+                    }
+                },
+                {
+                    "name": "open_url",
+                    "description": "Open a website URL in the user's default browser.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "url": { "type": "STRING", "description": "Full https:// or http:// URL to open" }
+                        },
+                        "required": ["url"]
+                    }
+                },
+                {
+                    "name": "web_search",
+                    "description": "Search the web on Google in the user's default browser.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "query": { "type": "STRING", "description": "Search query" }
+                        },
+                        "required": ["query"]
                     }
                 },
                 {

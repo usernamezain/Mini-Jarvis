@@ -1,5 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { wireWindowDragAndResize } from "./window-chrome";
+
+wireWindowDragAndResize(".settings-head", ".settings-shell");
 
 interface SettingsState {
   active_provider: "gemini";

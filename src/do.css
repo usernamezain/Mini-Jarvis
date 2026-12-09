@@ -47,10 +47,9 @@ body {
   flex-direction: column;
   padding: 12px;
   border-radius: var(--r);
-  background: #1b1b22f2;
+  background: #1b1b22f7;
   border: 1px solid var(--bd);
   box-shadow: 0 20px 50px #000b;
-  backdrop-filter: blur(16px);
   opacity: 0;
   transform: scale(0.9) translateY(var(--dy, 8px));
   transform-origin: var(--ox, 50%) var(--oy, 0);
@@ -269,6 +268,21 @@ body {
   flex-shrink: 0;
   padding-top: 10px;
   border-top: 1px solid var(--ln);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mic-btn {
+  width: 34px !important;
+  height: 34px !important;
+  flex-shrink: 0;
+}
+
+.mic-btn.rec {
+  border-color: var(--wr);
+  color: var(--wr);
+  background: rgba(255, 138, 122, 0.14);
 }
 
 .in {

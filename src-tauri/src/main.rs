@@ -435,6 +435,7 @@ fn open_do_window(app: &tauri::AppHandle) -> Result<(), String> {
         .visible(true)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(true)
@@ -523,6 +524,7 @@ fn open_popup_anchored(
         .visible(true)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(true);
@@ -576,6 +578,7 @@ fn open_or_toggle_menu(app: &tauri::AppHandle) {
             .visible(true)
             .decorations(false)
             .transparent(true)
+        .shadow(false)
             .always_on_top(true)
             .skip_taskbar(true)
             .focusable(false)
@@ -611,6 +614,7 @@ fn open_settings_window(app: &tauri::AppHandle) -> Result<(), String> {
         .visible(true)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(true)
@@ -650,6 +654,7 @@ fn open_notes_with_text(app: &tauri::AppHandle, text: Option<String>) -> Result<
         .visible(true)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(true)
@@ -672,6 +677,7 @@ fn show_notice_toast(app: &tauri::AppHandle, title: &str, msg: &str) {
             .position(trect.x as f64 / scale, trect.y as f64 / scale)
             .decorations(false)
             .transparent(true)
+        .shadow(false)
             .always_on_top(true)
             .skip_taskbar(true)
             .focusable(false)
@@ -764,6 +770,8 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                 .visible(true)
                 .decorations(false)
                 .transparent(true)
+                .shadow(false)
+        .shadow(false)
                 .always_on_top(true)
                 .skip_taskbar(true)
                 .focusable(false)
@@ -1249,7 +1257,9 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
                     let eng = ParakeetOfflineEngine::load(&pdir).map_err(|e| e.to_string())?;
                     *guard = Some(eng);
                 }
-                let eng = guard.as_ref().expect("parakeet engine initialized");
+                let eng = guard
+                    .as_ref()
+                    .ok_or_else(|| "parakeet engine missing".to_string())?;
                 eng.transcribe_16k(&trimmed_pcm).map_err(|e| e.to_string())
             })
             .await;
@@ -2141,6 +2151,7 @@ fn open_confirm_close_window(app: &tauri::AppHandle, proc_name: String) -> Resul
         .visible(true)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .focusable(false)
@@ -2326,8 +2337,43 @@ async fn execute_do_command_internal(
                 "Opened Pokey Notes with draft.".to_string()
             }
         },
+        AgentToolCall::OpenUrl { url } => {
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return Err("Refusing non-http(s) URL.".into());
+            }
+            open_url_in_browser(&url)?;
+            format!("Opened {url}")
+        }
+        AgentToolCall::WebSearch { query } => {
+            let encoded: String = query
+                .bytes()
+                .map(|b| match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                        (b as char).to_string()
+                    }
+                    b' ' => "+".to_string(),
+                    other => format!("%{other:02X}"),
+                })
+                .collect();
+            let search_url = format!("https://www.google.com/search?q={encoded}");
+            open_url_in_browser(&search_url)?;
+            format!("Searching Google for '{query}'")
+        }
         AgentToolCall::Reply { text } => text,
     };
+
+    let (should_speak, is_muted) = state
+        .config
+        .lock()
+        .map(|c| (c.auto_speak_responses, c.muted))
+        .unwrap_or((false, false));
+    if !is_muted && (voice_triggered || should_speak) {
+        let app_s = app.clone();
+        let say = outcome.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = speak_text_internal(&app_s, say).await;
+        });
+    }
 
     let _ = app.emit_to("mascot", "mascot:state", "success");
     let app_h = app.clone();
@@ -2336,6 +2382,75 @@ async fn execute_do_command_internal(
         let _ = app_h.emit_to("mascot", "mascot:state", "idle");
     });
     Ok(outcome)
+}
+
+fn open_url_in_browser(url: &str) -> Result<(), String> {
+    let mut cmd = std::process::Command::new("rundll32");
+    cmd.args(["url.dll,FileProtocolHandler", url]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to open URL: {e}"))
+}
+
+#[tauri::command]
+async fn transcribe_audio_snippet(
+    app: tauri::AppHandle,
+    mut samples: Vec<f32>,
+) -> Result<String, String> {
+    for s in &mut samples {
+        if !s.is_finite() {
+            *s = 0.0;
+        }
+    }
+    let trimmed: Vec<f32> = trim_silence_vad(&samples, 0.008).to_vec();
+    if trimmed.len() < 400 {
+        return Ok(String::new());
+    }
+    let state = app.state::<AppState>();
+    let mdir = models_dir();
+    let use_parakeet = state
+        .config
+        .lock()
+        .map(|c| c.accurate_dictation_mode)
+        .unwrap_or(false)
+        && parakeet_is_installed(&mdir);
+
+    if use_parakeet {
+        let pdir = mini_jarvis_ai::local_models::parakeet_model_dir(&mdir);
+        let arc = state.parakeet_engine.clone();
+        return tokio::task::spawn_blocking(move || -> Result<String, String> {
+            let mut g = arc.lock().map_err(|_| "parakeet lock poisoned".to_string())?;
+            if g.is_none() {
+                *g = Some(ParakeetOfflineEngine::load(&pdir).map_err(|e| e.to_string())?);
+            }
+            let eng = g.as_ref().ok_or_else(|| "parakeet engine missing".to_string())?;
+            eng.transcribe_16k(&trimmed).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+
+    let sdir = ensure_streaming_stt_models(&mdir)
+        .await
+        .map_err(|e| e.to_string())?;
+    let arc = state.streaming_stt_engine.clone();
+    tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let mut g = arc.lock().map_err(|_| "stt lock poisoned".to_string())?;
+        if g.is_none() {
+            *g = Some(StreamingSttEngine::load(&sdir).map_err(|e| e.to_string())?);
+        }
+        let eng = g.as_ref().ok_or_else(|| "stt engine missing".to_string())?;
+        let stream = eng.create_stream();
+        let _ = eng.decode_chunk(&stream, &trimmed);
+        Ok(eng.finish_stream(&stream).trim().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn boost_quiet_mic(chunk: &mut [f32]) {
@@ -2827,6 +2942,7 @@ async fn type_text(app: tauri::AppHandle, text: String) -> Result<(), String> {
         .position(trect.x as f64 / scale, trect.y as f64 / scale)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
@@ -3749,6 +3865,7 @@ fn main() {
             confirm_close_app,
             cancel_close_app,
             execute_do_command,
+            transcribe_audio_snippet,
             panel_ready,
             do_ready,
             get_popup_timings,

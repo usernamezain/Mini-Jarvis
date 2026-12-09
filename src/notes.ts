@@ -1,5 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { wireWindowDragAndResize } from "./window-chrome";
+
+wireWindowDragAndResize(".notes-head", ".notes-shell");
 
 interface NoteEntry {
   id: string;

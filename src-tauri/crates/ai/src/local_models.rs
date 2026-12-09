@@ -994,13 +994,17 @@ impl ParakeetOfflineEngine {
     }
 
     pub fn transcribe_16k(&self, samples_16k: &[f32]) -> Result<String, AiError> {
-        if samples_16k.is_empty() {
+        if samples_16k.len() < 400 {
             return Ok(String::new());
         }
         #[cfg(feature = "streaming-stt")]
         {
+            let clean: Vec<f32> = samples_16k
+                .iter()
+                .map(|&s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 })
+                .collect();
             let stream = self.recognizer.create_stream();
-            stream.accept_waveform(16_000, samples_16k);
+            stream.accept_waveform(16_000, &clean);
             self.recognizer.decode(&stream);
             let text = stream
                 .get_result()
@@ -1038,12 +1042,17 @@ impl WakeWordEngine {
                     )));
                 }
             }
-            if !keywords_file.is_file()
+            let existing_kw = std::fs::read_to_string(&keywords_file).unwrap_or_default();
+            let needs_rewrite = !keywords_file.is_file()
+                || existing_kw.contains("@HEY POKEY")
+                || existing_kw.starts_with('\u{feff}')
+                || existing_kw.trim().is_empty();
+            if needs_rewrite
                 && let Ok(tok_raw) = std::fs::read_to_string(&tokens)
             {
                 let bpe = compile_bpe_keyword("HEY POKEY", &tok_raw);
                 if !bpe.is_empty() {
-                    let _ = std::fs::write(&keywords_file, format!("{bpe} @HEY POKEY\n"));
+                    let _ = std::fs::write(&keywords_file, format!("{bpe} @HEY_POKEY\n"));
                 }
             }
             let mut config = sherpa_onnx::KeywordSpotterConfig::default();
