@@ -435,6 +435,13 @@ pub fn tts_feature_enabled() -> bool {
 pub enum AgentToolCall {
     AppOpen { name: String },
     AppClose { name: String },
+    FocusWindow { query: String },
+    ListWindows,
+    OpenFolder { target: String },
+    FindFiles { query: String, folder: Option<String> },
+    RunTerminal { command: String },
+    CopyToClipboard { text: String },
+    StartDictation,
     OpenUrl { url: String },
     WebSearch { query: String },
     ComposeWrite { text: String },
@@ -468,6 +475,47 @@ fn parse_tool_response(raw_json: &str) -> Result<AgentToolCall, AiError> {
                     if !app.is_empty() {
                         return Ok(AgentToolCall::AppClose { name: app });
                     }
+                }
+                "focus_window" => {
+                    let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    if !query.is_empty() {
+                        return Ok(AgentToolCall::FocusWindow { query });
+                    }
+                }
+                "list_windows" => {
+                    return Ok(AgentToolCall::ListWindows);
+                }
+                "open_folder" => {
+                    let target = args.get("target").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    if !target.is_empty() {
+                        return Ok(AgentToolCall::OpenFolder { target });
+                    }
+                }
+                "find_files" => {
+                    let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    let folder = args
+                        .get("folder")
+                        .and_then(Value::as_str)
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                    if !query.is_empty() {
+                        return Ok(AgentToolCall::FindFiles { query, folder });
+                    }
+                }
+                "run_terminal" => {
+                    let command = args.get("command").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    if !command.is_empty() {
+                        return Ok(AgentToolCall::RunTerminal { command });
+                    }
+                }
+                "copy_clipboard" => {
+                    let text = args.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    if !text.is_empty() {
+                        return Ok(AgentToolCall::CopyToClipboard { text });
+                    }
+                }
+                "start_dictation" => {
+                    return Ok(AgentToolCall::StartDictation);
                 }
                 "open_url" => {
                     let url = args.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -510,6 +558,7 @@ pub async fn run_do_command<T: SseTransport>(
     api_key: &str,
     user_command: &str,
     installed_apps_hint: &[String],
+    open_windows_hint: &[String],
     cancel_rx: watch::Receiver<bool>,
 ) -> Result<AgentToolCall, AiError> {
     if api_key.trim().is_empty() {
@@ -523,14 +572,26 @@ pub async fn run_do_command<T: SseTransport>(
     } else {
         installed_apps_hint.iter().take(40).cloned().collect::<Vec<_>>().join(", ")
     };
+    let win_hint = if open_windows_hint.is_empty() {
+        "none".to_string()
+    } else {
+        open_windows_hint.iter().take(25).cloned().collect::<Vec<_>>().join(" | ")
+    };
     let sys = format!(
-        "You are Pokey Do, a smart Windows desktop assistant. Choose the best tool for the user's request: \
-         - app_open: open or focus a Windows app (Installed apps hint: [{hint}]), or 'new note' for Pokey Notes. \
+        "You are Pokey Do, an ultra-fast Windows desktop assistant. Choose the best tool for the user's request: \
+         - app_open: open or focus a Windows app (Installed apps: [{hint}]), or 'new note' for Pokey Notes. \
          - app_close: gracefully close a running app by name. \
-         - open_url: open a website or URL (include https://). \
-         - web_search: search the web on Google for a query when the user asks to look up, search, or find something online. \
-         - compose_write: draft an email, message, or text into the user's focused field or Notes (never send). \
-         If the user asks a general question (facts, math, definitions, explanations, advice), answer directly in 1-3 clear, natural spoken sentences without calling a tool."
+         - focus_window: focus/switch to an already open window or folder (Currently open: [{win_hint}]). \
+         - list_windows: report how many and which apps/folders are currently open. \
+         - open_folder: open any Windows folder (downloads, desktop, documents, pictures, temp, appdata, localappdata, mini jarvis, models, or a path). \
+         - find_files: fast search for files or folders by name. \
+         - run_terminal: run a Windows cmd/PowerShell command for system tasks, clearing temp files, checking processes, or launching CLI tools. \
+         - copy_clipboard: copy text to the Windows clipboard. \
+         - start_dictation: start live voice dictation/writing into the user's focused input field when they say 'write', 'dictate', or 'type for me'. \
+         - open_url: open a website URL (include https://). \
+         - web_search: search Google in the default browser. \
+         - compose_write: draft an email, message, or text into the focused field or Notes (never send). \
+         If the user asks a general question (facts, math, definitions, status), answer concisely in 1-3 natural spoken sentences without calling a tool."
     );
     let body = json!({
         "system_instruction": { "parts": [{ "text": sys }] },
@@ -557,6 +618,78 @@ pub async fn run_do_command<T: SseTransport>(
                             "name": { "type": "STRING", "description": "Exact application name to close" }
                         },
                         "required": ["name"]
+                    }
+                },
+                {
+                    "name": "focus_window",
+                    "description": "Focus and bring to front an open window or folder matching a title or app name.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "query": { "type": "STRING", "description": "Window title or app name to focus" }
+                        },
+                        "required": ["query"]
+                    }
+                },
+                {
+                    "name": "list_windows",
+                    "description": "List how many and which applications/folders are currently open on screen.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {}
+                    }
+                },
+                {
+                    "name": "open_folder",
+                    "description": "Open a Windows folder (downloads, desktop, documents, temp, appdata, localappdata, models, or a path) in Explorer.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "target": { "type": "STRING", "description": "Folder name alias or full path" }
+                        },
+                        "required": ["target"]
+                    }
+                },
+                {
+                    "name": "find_files",
+                    "description": "Fast search for files or folders matching a query.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "query": { "type": "STRING", "description": "File or folder name substring" },
+                            "folder": { "type": "STRING", "description": "Optional starting folder (downloads, desktop, documents, appdata, temp, or path)" }
+                        },
+                        "required": ["query"]
+                    }
+                },
+                {
+                    "name": "run_terminal",
+                    "description": "Run a Windows PowerShell/cmd command to automate tasks, manage files/temp, or check system status.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "command": { "type": "STRING", "description": "PowerShell command to execute" }
+                        },
+                        "required": ["command"]
+                    }
+                },
+                {
+                    "name": "copy_clipboard",
+                    "description": "Copy text to the Windows clipboard.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "text": { "type": "STRING", "description": "Text to copy" }
+                        },
+                        "required": ["text"]
+                    }
+                },
+                {
+                    "name": "start_dictation",
+                    "description": "Start live voice dictation/writing when the user asks to write or dictate.",
+                    "parameters": {
+                        "type": "OBJECT",
+                        "properties": {}
                     }
                 },
                 {
@@ -767,6 +900,7 @@ mod tests {
             "key",
             "write an email to my manager saying I will be late today",
             &["Notepad".into()],
+            &[],
             rx,
         )
         .await

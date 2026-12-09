@@ -1045,14 +1045,21 @@ impl WakeWordEngine {
             let existing_kw = std::fs::read_to_string(&keywords_file).unwrap_or_default();
             let needs_rewrite = !keywords_file.is_file()
                 || existing_kw.contains("@HEY POKEY")
+                || !existing_kw.contains("#0.15")
                 || existing_kw.starts_with('\u{feff}')
                 || existing_kw.trim().is_empty();
             if needs_rewrite
                 && let Ok(tok_raw) = std::fs::read_to_string(&tokens)
             {
-                let bpe = compile_bpe_keyword("HEY POKEY", &tok_raw);
-                if !bpe.is_empty() {
-                    let _ = std::fs::write(&keywords_file, format!("{bpe} @HEY_POKEY\n"));
+                let mut lines = Vec::new();
+                for phrase in ["HEY POKEY", "HEY POKI", "HEY POKEE", "HAY POKEY", "HEY POGI"] {
+                    let bpe = compile_bpe_keyword(phrase, &tok_raw);
+                    if !bpe.is_empty() {
+                        lines.push(format!("{bpe} :1.5 #0.15 @HEY_POKEY"));
+                    }
+                }
+                if !lines.is_empty() {
+                    let _ = std::fs::write(&keywords_file, format!("{}\n", lines.join("\n")));
                 }
             }
             let mut config = sherpa_onnx::KeywordSpotterConfig::default();
@@ -1062,6 +1069,8 @@ impl WakeWordEngine {
             config.model_config.tokens = Some(tokens.to_string_lossy().into_owned());
             config.model_config.num_threads = 1;
             config.model_config.provider = Some("cpu".to_string());
+            config.keywords_score = 1.5;
+            config.keywords_threshold = 0.15;
             config.keywords_file = Some(keywords_file.to_string_lossy().into_owned());
 
             let kws = sherpa_onnx::KeywordSpotter::create(&config).ok_or_else(|| {

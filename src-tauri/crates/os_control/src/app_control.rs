@@ -441,6 +441,150 @@ pub fn close_app_graceful(query: &str) -> Result<ClosedAppOutcome, OsControlErro
     })
 }
 
+/// Focuses the first visible external window matching `query` by title or process name.
+pub fn focus_window_by_query(query: &str) -> Option<RunningAppWindow> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    let windows = list_running_app_windows();
+    let matched = windows
+        .into_iter()
+        .find(|w| {
+            w.title.to_ascii_lowercase().contains(&q)
+                || w.process_name.to_ascii_lowercase().contains(&q)
+        })?;
+    focus_hwnd(matched.hwnd);
+    Some(matched)
+}
+
+/// Resolves a folder alias or path and opens it in Windows Explorer.
+pub fn open_folder_target(target: &str) -> Result<String, OsControlError> {
+    let raw = target.trim();
+    let lower = raw.to_ascii_lowercase();
+    let user_profile = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users".into());
+    let resolved: std::path::PathBuf = match lower.as_str() {
+        "desktop" => Path::new(&user_profile).join("Desktop"),
+        "downloads" | "download" => Path::new(&user_profile).join("Downloads"),
+        "documents" | "docs" => Path::new(&user_profile).join("Documents"),
+        "pictures" | "photos" => Path::new(&user_profile).join("Pictures"),
+        "videos" => Path::new(&user_profile).join("Videos"),
+        "music" => Path::new(&user_profile).join("Music"),
+        "home" | "user" | "userprofile" => PathBuf::from(&user_profile),
+        "temp" | "tmp" => std::env::temp_dir(),
+        "appdata" | "roaming" => std::env::var("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| Path::new(&user_profile).join("AppData\\Roaming")),
+        "localappdata" | "local appdata" => std::env::var("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| Path::new(&user_profile).join("AppData\\Local")),
+        "mini jarvis" | "minijarvis" => std::env::var("APPDATA")
+            .map(|a| Path::new(&a).join("MiniJarvis"))
+            .unwrap_or_else(|_| Path::new(&user_profile).join("AppData\\Roaming\\MiniJarvis")),
+        "models" => std::env::var("APPDATA")
+            .map(|a| Path::new(&a).join("MiniJarvis\\models"))
+            .unwrap_or_else(|_| Path::new(&user_profile).join("AppData\\Roaming\\MiniJarvis\\models")),
+        _ => {
+            let expanded = raw
+                .replace("%TEMP%", &std::env::temp_dir().to_string_lossy())
+                .replace("%APPDATA%", &std::env::var("APPDATA").unwrap_or_default())
+                .replace("%LOCALAPPDATA%", &std::env::var("LOCALAPPDATA").unwrap_or_default())
+                .replace("%USERPROFILE%", &user_profile);
+            PathBuf::from(expanded)
+        }
+    };
+    if !resolved.exists() {
+        return Err(OsControlError::Win32(format!(
+            "Folder not found: {}",
+            resolved.display()
+        )));
+    }
+    let path_str = resolved.to_string_lossy().to_string();
+    shell_execute_open(&path_str)?;
+    Ok(path_str)
+}
+
+/// Fast breadth-first file/folder search across a folder or common user directories (1.5s budget).
+pub fn fast_find_files(query: &str, folder: Option<&str>) -> Vec<String> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let user_profile = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users".into());
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(f) = folder
+        && !f.trim().is_empty()
+    {
+        let fl = f.trim().to_ascii_lowercase();
+        let r = match fl.as_str() {
+            "desktop" => Path::new(&user_profile).join("Desktop"),
+            "downloads" => Path::new(&user_profile).join("Downloads"),
+            "documents" => Path::new(&user_profile).join("Documents"),
+            "appdata" => PathBuf::from(std::env::var("APPDATA").unwrap_or_default()),
+            "temp" => std::env::temp_dir(),
+            _ => PathBuf::from(f.trim()),
+        };
+        if r.exists() {
+            roots.push(r);
+        }
+    }
+    if roots.is_empty() {
+        for sub in ["Desktop", "Downloads", "Documents"] {
+            let p = Path::new(&user_profile).join(sub);
+            if p.exists() {
+                roots.push(p);
+            }
+        }
+    }
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    let mut queue: std::collections::VecDeque<PathBuf> = roots.into_iter().collect();
+    let mut visited = 0usize;
+    let mut hits = Vec::new();
+    while let Some(dir) = queue.pop_front() {
+        if visited >= 4000 || hits.len() >= 15 || std::time::Instant::now() >= deadline {
+            break;
+        }
+        visited += 1;
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.contains(&q) {
+                hits.push(p.to_string_lossy().to_string());
+                if hits.len() >= 15 {
+                    break;
+                }
+            }
+            if p.is_dir() && !name.starts_with('.') && name != "node_modules" && name != "target" {
+                queue.push_back(p);
+            }
+        }
+    }
+    hits
+}
+
+/// Returns seconds elapsed since the last mouse or keyboard input on Windows.
+pub fn user_idle_secs() -> u64 {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    // SAFETY: Stack-initialized `LASTINPUTINFO` with `cbSize` set.
+    unsafe {
+        let mut lii = LASTINPUTINFO {
+            cbSize: core::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        if !GetLastInputInfo(&mut lii).as_bool() {
+            return 0;
+        }
+        let now = GetTickCount();
+        let diff_ms = now.wrapping_sub(lii.dwTime);
+        (diff_ms / 1000) as u64
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -21,8 +21,9 @@ use mini_jarvis_core::{
     save_config_to, set_api_key, shortcut_conflicts, AppConfig, DockEdge,
 };
 use mini_jarvis_os_control::app_control::{
-    close_app_graceful, index_installed_apps, open_app_by_name, resolve_close_target, InstalledApp,
-    OpenAppOutcome,
+    close_app_graceful, fast_find_files, focus_window_by_query, index_installed_apps,
+    list_running_app_windows, open_app_by_name, open_folder_target, resolve_close_target,
+    user_idle_secs, InstalledApp, OpenAppOutcome,
 };
 use mini_jarvis_os_control::{
     apply_no_activate, capture_caret_anchor_rect, capture_target_before_ui,
@@ -44,6 +45,7 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::MacosLauncher;
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tokio::sync::{oneshot, watch};
@@ -2425,10 +2427,24 @@ async fn execute_do_command_internal(
         .into_iter()
         .map(|a| a.name)
         .collect();
+    let open_windows = list_running_app_windows();
+    let open_window_hints: Vec<String> = open_windows
+        .iter()
+        .map(|w| format!("{}: {}", w.process_name, w.title))
+        .collect();
 
     let (_tx, rx) = watch::channel(false);
     let _ = app.emit_to("mascot", "mascot:state", "thinking");
-    let call = match ai_run_do_command(&transport, &api_key, &trimmed, &app_hints, rx).await {
+    let call = match ai_run_do_command(
+        &transport,
+        &api_key,
+        &trimmed,
+        &app_hints,
+        &open_window_hints,
+        rx,
+    )
+    .await
+    {
         Ok(c) => c,
         Err(e) => {
             let _ = app.emit_to("mascot", "mascot:state", "error");
@@ -2447,6 +2463,95 @@ async fn execute_do_command_internal(
         },
         AgentToolCall::AppClose { name } => {
             request_close_app_internal(app, &name, voice_triggered)?
+        }
+        AgentToolCall::FocusWindow { query } => match focus_window_by_query(&query) {
+            Some(w) => format!("Focused {} ({})", w.title, w.process_name),
+            None => format!("No open window matching '{query}'"),
+        },
+        AgentToolCall::ListWindows => {
+            let count = open_windows.len();
+            if count == 0 {
+                "No other application windows are currently open.".to_string()
+            } else {
+                let sample: Vec<String> = open_windows
+                    .iter()
+                    .take(8)
+                    .map(|w| w.title.clone())
+                    .collect();
+                format!("You have {count} windows open: {}", sample.join(", "))
+            }
+        }
+        AgentToolCall::OpenFolder { target } => {
+            let opened = open_folder_target(&target).map_err(|e| e.to_string())?;
+            format!("Opened folder {opened}")
+        }
+        AgentToolCall::FindFiles { query, folder } => {
+            let hits = tokio::task::spawn_blocking(move || {
+                fast_find_files(&query, folder.as_deref())
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            if hits.is_empty() {
+                "No matching files or folders found.".to_string()
+            } else {
+                format!("Found {} match(es):\n{}", hits.len(), hits.join("\n"))
+            }
+        }
+        AgentToolCall::RunTerminal { command } => {
+            let lower = command.to_ascii_lowercase();
+            let blocked = [
+                "format ",
+                "diskpart",
+                "bcdedit",
+                "shutdown",
+                "restart-computer",
+                "stop-computer",
+                "rm -rf c:\\",
+                "rd /s /q c:\\",
+                "del /f /s /q c:\\",
+            ];
+            if blocked.iter().any(|b| lower.contains(b)) {
+                return Err("Blocked potentially destructive system command.".into());
+            }
+            let cmd_owned = command.clone();
+            let out = tokio::task::spawn_blocking(move || -> Result<String, String> {
+                let mut c = std::process::Command::new("powershell");
+                c.args(["-NoProfile", "-Command", &cmd_owned]);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    c.creation_flags(0x0800_0000);
+                }
+                let output = c.output().map_err(|e| format!("Terminal failed: {e}"))?;
+                let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                if output.status.success() {
+                    if stdout.is_empty() {
+                        Ok("Command completed.".to_string())
+                    } else {
+                        Ok(stdout.chars().take(600).collect())
+                    }
+                } else {
+                    Err(if stderr.is_empty() {
+                        format!("Command exited with {}", output.status)
+                    } else {
+                        stderr.chars().take(400).collect()
+                    })
+                }
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            out
+        }
+        AgentToolCall::CopyToClipboard { text } => {
+            app.clipboard()
+                .write_text(text)
+                .map_err(|e| format!("Clipboard failed: {e}"))?;
+            "Copied to clipboard.".to_string()
+        }
+        AgentToolCall::StartDictation => {
+            trigger_dictate(app, true);
+            "Started live dictation.".to_string()
         }
         AgentToolCall::ComposeWrite { text } => match target {
             Some(t) if t.focus_kind == FocusKind::Password => {
@@ -2749,9 +2854,17 @@ fn spawn_wake_word_loop(app: tauri::AppHandle) {
                         drop(recorder);
                         let _ = app.emit_to("mascot", "mascot:listening", false);
                         if !cmd_text.trim().is_empty() {
-                            match execute_do_command_internal(&app, cmd_text, true).await {
-                                Ok(msg) => show_notice_toast(&app, "Pokey", &msg),
-                                Err(err) => show_notice_toast(&app, "Pokey error", &err),
+                            let lower_cmd = cmd_text.trim().to_ascii_lowercase();
+                            if matches!(
+                                lower_cmd.as_str(),
+                                "write" | "dictate" | "start writing" | "start dictation" | "type"
+                            ) {
+                                trigger_dictate(&app, true);
+                            } else {
+                                match execute_do_command_internal(&app, cmd_text, true).await {
+                                    Ok(msg) => show_notice_toast(&app, "Pokey", &msg),
+                                    Err(err) => show_notice_toast(&app, "Pokey error", &err),
+                                }
                             }
                         }
                         continue;
@@ -3661,6 +3774,41 @@ fn spawn_idle_panel_reaper(app: tauri::AppHandle) {
     });
 }
 
+fn spawn_idle_companion_loop(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut last_nudge = Instant::now() - Duration::from_secs(600);
+        loop {
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            let state = app.state::<AppState>();
+            if state.dictation_active.load(Ordering::Relaxed) {
+                continue;
+            }
+            let (auto_speak, muted) = state
+                .config
+                .lock()
+                .map(|c| (c.auto_speak_responses, c.muted))
+                .unwrap_or((false, false));
+            if muted || !auto_speak {
+                continue;
+            }
+            let idle = user_idle_secs();
+            if idle >= 90 && last_nudge.elapsed() >= Duration::from_secs(300) {
+                last_nudge = Instant::now();
+                let open_count = list_running_app_windows().len();
+                let msg = if open_count > 0 {
+                    format!(
+                        "Hey, your mouse has been still for a bit. You have {open_count} apps open — do you want me to do anything?"
+                    )
+                } else {
+                    "Hey, your mouse has been still for a bit. Do you want me to do anything?".to_string()
+                };
+                show_notice_toast(&app, "Pokey", &msg);
+                let _ = speak_text_internal(&app, msg).await;
+            }
+        }
+    });
+}
+
 fn setup_tray(app: &tauri::App, initial_muted: bool) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Ask Pokey", true, None::<&str>)?;
     let dictate = MenuItem::with_id(app, "dictate", "Dictate", true, None::<&str>)?;
@@ -3960,6 +4108,7 @@ fn main() {
                 let _ = win.show();
             }
             spawn_idle_panel_reaper(app.handle().clone());
+            spawn_idle_companion_loop(app.handle().clone());
             if cfg.wake_word_enabled {
                 spawn_wake_word_loop(app.handle().clone());
             }
