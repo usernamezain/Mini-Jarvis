@@ -689,10 +689,18 @@ impl KokoroTtsEngine {
                 ));
             }
 
-            let env = ort::init_from(&dll_path)
-                .map_err(|e| AiError::Provider(e.to_string()))?
-                .build()
-                .map_err(|e| AiError::Provider(e.to_string()))?;
+            static ORT_ENV: std::sync::OnceLock<std::sync::Arc<ort::environment::Environment>> =
+                std::sync::OnceLock::new();
+            let env = if let Some(existing) = ORT_ENV.get() {
+                existing.clone()
+            } else {
+                let built = ort::init_from(&dll_path)
+                    .map_err(|e| AiError::Provider(e.to_string()))?
+                    .build()
+                    .map_err(|e| AiError::Provider(e.to_string()))?;
+                let _ = ORT_ENV.set(built.clone());
+                built
+            };
 
             let vocab_raw: HashMap<String, i64> =
                 serde_json::from_str(include_str!("../data/kokoro_vocab.json"))
@@ -1045,17 +1053,25 @@ impl WakeWordEngine {
             let existing_kw = std::fs::read_to_string(&keywords_file).unwrap_or_default();
             let needs_rewrite = !keywords_file.is_file()
                 || existing_kw.contains("@HEY POKEY")
-                || !existing_kw.contains("#0.15")
+                || !existing_kw.contains("#0.08")
                 || existing_kw.starts_with('\u{feff}')
                 || existing_kw.trim().is_empty();
             if needs_rewrite
                 && let Ok(tok_raw) = std::fs::read_to_string(&tokens)
             {
                 let mut lines = Vec::new();
-                for phrase in ["HEY POKEY", "HEY POKI", "HEY POKEE", "HAY POKEY", "HEY POGI"] {
+                for phrase in [
+                    "HEY POKEY",
+                    "HEY POKI",
+                    "HEY POKEE",
+                    "HAY POKEY",
+                    "HEY POGI",
+                    "HEY POCKY",
+                    "OK POKEY",
+                ] {
                     let bpe = compile_bpe_keyword(phrase, &tok_raw);
                     if !bpe.is_empty() {
-                        lines.push(format!("{bpe} :1.5 #0.15 @HEY_POKEY"));
+                        lines.push(format!("{bpe} :2.2 #0.08 @HEY_POKEY"));
                     }
                 }
                 if !lines.is_empty() {
@@ -1069,8 +1085,8 @@ impl WakeWordEngine {
             config.model_config.tokens = Some(tokens.to_string_lossy().into_owned());
             config.model_config.num_threads = 1;
             config.model_config.provider = Some("cpu".to_string());
-            config.keywords_score = 1.5;
-            config.keywords_threshold = 0.15;
+            config.keywords_score = 2.2;
+            config.keywords_threshold = 0.08;
             config.keywords_file = Some(keywords_file.to_string_lossy().into_owned());
 
             let kws = sherpa_onnx::KeywordSpotter::create(&config).ok_or_else(|| {

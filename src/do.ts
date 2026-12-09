@@ -89,6 +89,9 @@ let doCtx: AudioContext | null = null;
 let doProc: ScriptProcessorNode | null = null;
 let doSamples: number[] = [];
 let doRecording = false;
+let doHasSpeech = false;
+let doLastSpeechAt = 0;
+let doStartedAt = 0;
 
 function downsample16k(ch: Float32Array, srcRate: number): number[] {
   if (srcRate === 16000) return Array.from(ch);
@@ -106,7 +109,7 @@ function downsample16k(ch: Float32Array, srcRate: number): number[] {
   return out;
 }
 
-async function stopDoVoice(): Promise<void> {
+function teardownDoMic(): void {
   doRecording = false;
   micBtn?.classList.remove("rec");
   if (doProc) {
@@ -122,9 +125,24 @@ async function stopDoVoice(): Promise<void> {
     doStream.getTracks().forEach((t) => t.stop());
     doStream = null;
   }
+}
+
+function cancelDoVoice(): void {
+  if (!doRecording) return;
+  teardownDoMic();
+  doSamples = [];
+  doHasSpeech = false;
+  setMascot("", "Ready");
+}
+
+async function stopDoVoice(): Promise<void> {
+  if (!doRecording) return;
+  const hadSpeech = doHasSpeech;
+  teardownDoMic();
   const captured = doSamples;
   doSamples = [];
-  if (captured.length < 400) {
+  doHasSpeech = false;
+  if (!hadSpeech || captured.length < 400) {
     setMascot("", "Ready");
     return;
   }
@@ -151,11 +169,8 @@ async function stopDoVoice(): Promise<void> {
   }
 }
 
-micBtn?.addEventListener("click", async () => {
-  if (doRecording) {
-    await stopDoVoice();
-    return;
-  }
+async function startDoVoice(): Promise<void> {
+  if (doRecording) return;
   try {
     const deviceId = await invoke<string>("get_mic_device_id").catch(() => "");
     const audio: MediaTrackConstraints = {
@@ -171,6 +186,9 @@ micBtn?.addEventListener("click", async () => {
       doStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     }
     doSamples = [];
+    doHasSpeech = false;
+    doStartedAt = performance.now();
+    doLastSpeechAt = doStartedAt;
     doCtx = new AudioContext();
     if (doCtx.state === "suspended") await doCtx.resume();
     const src = doCtx.createMediaStreamSource(doStream);
@@ -180,25 +198,46 @@ micBtn?.addEventListener("click", async () => {
     const rate = doCtx.sampleRate;
     doProc.onaudioprocess = (ev) => {
       if (!doRecording) return;
-      doSamples.push(...downsample16k(ev.inputBuffer.getChannelData(0), rate));
+      const ch = ev.inputBuffer.getChannelData(0);
+      let sum = 0;
+      for (let i = 0; i < ch.length; i += 1) sum += ch[i] * ch[i];
+      const rms = Math.sqrt(sum / Math.max(1, ch.length));
+      const now = performance.now();
+      if (rms >= 0.012) {
+        doHasSpeech = true;
+        doLastSpeechAt = now;
+      }
+      doSamples.push(...downsample16k(ch, rate));
+      if ((doHasSpeech && now - doLastSpeechAt >= 950) || now - doStartedAt >= 12000) {
+        void stopDoVoice();
+      }
     };
     src.connect(doProc);
     doProc.connect(sink);
     sink.connect(doCtx.destination);
     doRecording = true;
-    micBtn.classList.add("rec");
-    setMascot("think", "Listening");
-  } catch (err) {
-    setMascot("err", "Mic error");
-    if (bodyEl) {
-      const p = document.createElement("p");
-      p.className = "do-result err";
-      p.textContent = String(err);
-      bodyEl.innerHTML = "";
-      bodyEl.appendChild(p);
-    }
+    micBtn?.classList.add("rec");
+    setMascot("think", "Listening...");
+  } catch {
+    setMascot("", "Ready");
+  }
+}
+
+input?.addEventListener("input", () => {
+  if (doRecording && input.value.trim().length > 0) {
+    cancelDoVoice();
   }
 });
+
+micBtn?.addEventListener("click", async () => {
+  if (doRecording) {
+    await stopDoVoice();
+  } else {
+    await startDoVoice();
+  }
+});
+
+window.addEventListener("beforeunload", teardownDoMic);
 
 void listen<{ flipped_up: boolean; tail_x: number }>("do:placement", (event) => {
   if (!card) return;
@@ -207,4 +246,7 @@ void listen<{ flipped_up: boolean; tail_x: number }>("do:placement", (event) => 
   card.style.setProperty("--ox", `${event.payload.tail_x}px`);
 });
 
-void invoke("do_ready").then(() => input?.focus());
+void invoke("do_ready").then(() => {
+  input?.focus();
+  void startDoVoice();
+});

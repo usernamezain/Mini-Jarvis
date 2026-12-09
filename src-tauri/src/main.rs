@@ -3463,7 +3463,10 @@ fn send_chat_message(
     let (provider, assistant_id, turns, cancel_rx) = {
         let mut p = state.panel.lock().map_err(|_| "panel lock poisoned")?;
         if p.streaming {
-            return Err("already streaming a response".into());
+            if let Some(tx) = p.cancel_tx.take() {
+                let _ = tx.send(true);
+            }
+            p.streaming = false;
         }
         p.touch();
         let user_id = p.next_id;
@@ -3523,7 +3526,10 @@ fn retry_last_message(
     let (provider, assistant_id, turns, cancel_rx) = {
         let mut p = state.panel.lock().map_err(|_| "panel lock poisoned")?;
         if p.streaming {
-            return Err("already streaming a response".into());
+            if let Some(tx) = p.cancel_tx.take() {
+                let _ = tx.send(true);
+            }
+            p.streaming = false;
         }
         p.touch();
         if let Some(last) = p.messages.last_mut()

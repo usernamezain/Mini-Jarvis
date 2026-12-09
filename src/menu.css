@@ -43,7 +43,7 @@ body {
   border: 1px solid var(--bd);
   border-radius: var(--r);
   padding: 6px;
-  box-shadow: 0 20px 50px #000b;
+  box-shadow: none;
   backdrop-filter: blur(16px);
   display: flex;
   flex-direction: column;

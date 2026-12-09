@@ -127,7 +127,7 @@ body.has-sel .scrim {
   border-radius: 14px;
   background: #1b1b22f2;
   border: 1px solid #34343f;
-  box-shadow: 0 20px 50px #000b;
+  box-shadow: none;
   backdrop-filter: blur(16px);
   opacity: 0;
   transform: scale(0.9) translateY(var(--dy, 8px));
