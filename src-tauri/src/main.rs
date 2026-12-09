@@ -1188,19 +1188,50 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
             return;
         }
 
-        if let Ok(mut buf) = state.dictation_pcm_buf.lock() {
-            buf.clear();
-        }
-        state.dictation_web_rms.store(0, Ordering::Relaxed);
+        // Accurate mode: Live-streaming Parakeet TDT 0.6B v3 with StreamingCommitter.
+        let _ = app_h.emit_to(
+            "listening",
+            "listening:state",
+            ListeningStatePayload {
+                phase: "listening".to_string(),
+                target_title: target_title.clone(),
+                live_text: None,
+                committed_text: None,
+                pending_word: None,
+                first_word_ms: None,
+                mic_rms: Some(0.0),
+                status_hint: Some("Loading Parakeet TDT v3...".to_string()),
+                word_count: None,
+                error_title: None,
+                error_message: None,
+            },
+        );
 
-        // Accurate mode (`S1-A5` / Parakeet CTC 1.1B): record up to 30s or until user stops.
-        let _ = tokio::time::timeout(Duration::from_secs(30), stop_rx).await;
+        let pdir = match ensure_parakeet_models_with_progress(&models_dir(), |_, _| {}).await {
+            Ok(d) => d,
+            Err(e) => {
+                if let Some(w) = app_h.get_webview_window("listening") {
+                    let _ = w.close();
+                }
+                let _ = app_h.emit_to("mascot", "mascot:listening", false);
+                state.dictation_active.store(false, Ordering::Relaxed);
+                show_notice_toast(&app_h, "Parakeet download failed", &e.to_string());
+                return;
+            }
+        };
 
-        let audio_16k = state
-            .dictation_pcm_buf
-            .lock()
-            .map(|mut g| std::mem::take(&mut *g))
-            .unwrap_or_default();
+        let parakeet_arc = state.parakeet_engine.clone();
+        let p_load = tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let mut guard = parakeet_arc
+                .lock()
+                .map_err(|_| "parakeet lock poisoned".to_string())?;
+            if guard.is_none() {
+                let eng = ParakeetOfflineEngine::load(&pdir).map_err(|e| e.to_string())?;
+                *guard = Some(eng);
+            }
+            Ok(())
+        })
+        .await;
 
         if state.dictation_cancel.load(Ordering::Relaxed) {
             if let Some(w) = app_h.get_webview_window("listening") {
@@ -1211,168 +1242,273 @@ fn trigger_dictate(app: &tauri::AppHandle, from_menu: bool) {
             return;
         }
 
-        if let Ok(mut ph) = state.dictation_phase.lock() {
-            *ph = "transcribing".to_string();
+        if !matches!(p_load, Ok(Ok(()))) {
+            if let Some(w) = app_h.get_webview_window("listening") {
+                let _ = w.close();
+            }
+            let _ = app_h.emit_to("mascot", "mascot:listening", false);
+            state.dictation_active.store(false, Ordering::Relaxed);
+            show_notice_toast(&app_h, "Parakeet load failed", "Could not initialize Parakeet TDT v3.");
+            return;
         }
+
+        if let Ok(mut buf) = state.dictation_pcm_buf.lock() {
+            buf.clear();
+        }
+        state.dictation_web_rms.store(0, Ordering::Relaxed);
+
         let _ = app_h.emit_to(
             "listening",
             "listening:state",
             ListeningStatePayload {
-                phase: "transcribing".to_string(),
+                phase: "listening".to_string(),
                 target_title: target_title.clone(),
                 live_text: None,
                 committed_text: None,
                 pending_word: None,
                 first_word_ms: None,
                 mic_rms: Some(0.0),
-                status_hint: Some("Transcribing with Parakeet TDT v3...".to_string()),
+                status_hint: Some("Listening (Parakeet TDT v3)".to_string()),
                 word_count: None,
                 error_title: None,
                 error_message: None,
             },
         );
 
-        let trimmed_pcm: Vec<f32> = trim_silence_vad(&audio_16k, 0.008).to_vec();
-        let transcript = if trimmed_pcm.is_empty() {
-            String::new()
-        } else {
-            let pdir = match ensure_parakeet_models_with_progress(&models_dir(), |_, _| {}).await {
-                Ok(d) => d,
-                Err(e) => {
-                    if let Some(w) = app_h.get_webview_window("listening") {
-                        let _ = w.close();
-                    }
-                    let _ = app_h.emit_to("mascot", "mascot:listening", false);
-                    state.dictation_active.store(false, Ordering::Relaxed);
-                    show_notice_toast(&app_h, "Parakeet download failed", &e.to_string());
-                    return;
-                }
-            };
-            let parakeet_arc = state.parakeet_engine.clone();
-            let stt_res = tokio::task::spawn_blocking(move || -> Result<String, String> {
-                let mut guard = parakeet_arc
-                    .lock()
-                    .map_err(|_| "parakeet lock poisoned".to_string())?;
-                if guard.is_none() {
-                    let eng = ParakeetOfflineEngine::load(&pdir).map_err(|e| e.to_string())?;
-                    *guard = Some(eng);
-                }
-                let eng = guard
-                    .as_ref()
-                    .ok_or_else(|| "parakeet engine missing".to_string())?;
-                eng.transcribe_16k(&trimmed_pcm).map_err(|e| e.to_string())
-            })
-            .await;
+        let session_start = Instant::now();
+        let mut first_word_ms: Option<u64> = None;
+        let mut committer = StreamingCommitter::new();
+        let mut committed_all = String::new();
+        let mut last_partial = String::new();
+        let mut utt_pcm: Vec<f32> = Vec::new();
+        let mut has_speech = false;
+        let mut silent_ticks: u32 = 0;
+        let mut tick_count: u32 = 0;
+        let mut last_decode_at = Instant::now();
+        let mut stop_rx = stop_rx;
+        let mut interval = tokio::time::interval(Duration::from_millis(80));
+        let max_deadline = tokio::time::sleep(Duration::from_secs(60));
+        tokio::pin!(max_deadline);
 
-            match stt_res {
-                Ok(Ok(txt)) => txt,
-                Ok(Err(e)) => {
-                    if let Some(w) = app_h.get_webview_window("listening") {
-                        let _ = w.close();
+        loop {
+            tokio::select! {
+                _ = &mut stop_rx => break,
+                _ = &mut max_deadline => break,
+                _ = interval.tick() => {
+                    if state.dictation_cancel.load(Ordering::Relaxed) {
+                        break;
                     }
-                    let _ = app_h.emit_to("mascot", "mascot:listening", false);
-                    state.dictation_active.store(false, Ordering::Relaxed);
-                    show_notice_toast(&app_h, "Transcription error", &e);
-                    return;
-                }
-                Err(e) => {
-                    if let Some(w) = app_h.get_webview_window("listening") {
-                        let _ = w.close();
+                    tick_count = tick_count.wrapping_add(1);
+                    let mut chunk = state
+                        .dictation_pcm_buf
+                        .lock()
+                        .map(|mut g| std::mem::take(&mut *g))
+                        .unwrap_or_default();
+                    let rms = f32::from_bits(state.dictation_web_rms.load(Ordering::Relaxed));
+                    if !chunk.is_empty() {
+                        let peak = chunk.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+                        if rms >= 0.006 || peak >= 0.015 {
+                            has_speech = true;
+                            silent_ticks = 0;
+                        } else {
+                            silent_ticks = silent_ticks.saturating_add(1);
+                        }
+                        boost_quiet_mic(&mut chunk);
+                        utt_pcm.extend_from_slice(&chunk);
                     }
-                    let _ = app_h.emit_to("mascot", "mascot:listening", false);
-                    state.dictation_active.store(false, Ordering::Relaxed);
-                    show_notice_toast(&app_h, "Transcription error", &e.to_string());
-                    return;
+
+                    let is_pause = has_speech && silent_ticks >= 7;
+                    let is_cap = utt_pcm.len() >= 16_000 * 10;
+                    let should_decode = has_speech
+                        && utt_pcm.len() >= 6400
+                        && (is_pause || is_cap || last_decode_at.elapsed() >= Duration::from_millis(800));
+
+                    let mut delta = String::new();
+                    let mut partial_text = last_partial.clone();
+                    if should_decode {
+                        last_decode_at = Instant::now();
+                        let pcm_snap = utt_pcm.clone();
+                        let pk_arc = state.parakeet_engine.clone();
+                        if let Ok(Ok(txt)) = tokio::task::spawn_blocking(move || -> Result<String, String> {
+                            let g = pk_arc.lock().map_err(|_| "parakeet lock".to_string())?;
+                            let eng = g.as_ref().ok_or_else(|| "parakeet missing".to_string())?;
+                            eng.transcribe_16k(&pcm_snap).map_err(|e| e.to_string())
+                        }).await {
+                            partial_text = txt;
+                            delta = committer.on_partial(&partial_text);
+                            if is_pause || is_cap {
+                                let tail = committer.flush_utterance(&partial_text);
+                                if !tail.is_empty() {
+                                    delta.push_str(&tail);
+                                }
+                                utt_pcm.clear();
+                                has_speech = false;
+                                silent_ticks = 0;
+                                last_partial.clear();
+                            } else {
+                                last_partial = partial_text.clone();
+                            }
+                        }
+                    }
+
+                    if !delta.is_empty() {
+                        committed_all.push_str(&delta);
+                        if first_word_ms.is_none() {
+                            first_word_ms = Some(session_start.elapsed().as_millis() as u64);
+                        }
+                    }
+
+                    if !delta.is_empty() || tick_count.is_multiple_of(2) {
+                        let pending_word = if is_pause {
+                            None
+                        } else {
+                            partial_text.split_whitespace().last().map(ToString::to_string)
+                        };
+                        let _ = app_h.emit_to(
+                            "listening",
+                            "listening:state",
+                            ListeningStatePayload {
+                                phase: "listening".to_string(),
+                                target_title: target_title.clone(),
+                                live_text: if partial_text.is_empty() { None } else { Some(partial_text) },
+                                committed_text: if committed_all.is_empty() { None } else { Some(committed_all.clone()) },
+                                pending_word,
+                                first_word_ms,
+                                mic_rms: Some(rms),
+                                status_hint: Some("Listening (Parakeet TDT v3)".to_string()),
+                                word_count: None,
+                                error_title: None,
+                                error_message: None,
+                            },
+                        );
+                    }
+
+                    if !delta.is_empty() {
+                        match &target {
+                            Some(t) if matches!(t.focus_kind, FocusKind::Editable | FocusKind::Uncertain) => {
+                                if is_target_still_valid(t.hwnd) {
+                                    let cancel_flag = state.typing_cancel.clone();
+                                    let hwnd = t.hwnd;
+                                    let res = tokio::task::spawn_blocking(move || {
+                                        type_into_window_with_delay(Some(hwnd), &delta, 0, &cancel_flag, |_, _| {})
+                                    }).await;
+                                    if let Ok(Err(e)) = res {
+                                        show_notice_toast(&app_h, "Dictation typing blocked", &e.to_string());
+                                    }
+                                    let new_anchor = capture_caret_anchor_rect(t.hwnd);
+                                    let w = work_area_for_rect(&new_anchor);
+                                    let np = place_popup_in_work_area(
+                                        &w,
+                                        new_anchor,
+                                        LISTENING_LOGICAL_W,
+                                        LISTENING_LOGICAL_H,
+                                        POPUP_SHADOW_PAD,
+                                    );
+                                    if let Some(lw) = app_h.get_webview_window("listening") {
+                                        let _ = lw.set_position(PhysicalPosition::new(np.win_x, np.win_y));
+                                        let _ = app_h.emit_to(
+                                            "listening",
+                                            "listening:placement",
+                                            PlacementPayload {
+                                                flipped_up: np.flipped_up,
+                                                tail_x: np.tail_x,
+                                            },
+                                        );
+                                    }
+                                }
+                            }
+                            _ => {
+                                let _ = open_notes_with_text(&app_h, Some(delta));
+                            }
+                        }
+                    }
                 }
             }
-        };
+        }
+
+        let remaining = state
+            .dictation_pcm_buf
+            .lock()
+            .map(|mut g| std::mem::take(&mut *g))
+            .unwrap_or_default();
+        if !remaining.is_empty() {
+            utt_pcm.extend_from_slice(&remaining);
+        }
+
+        if !state.dictation_cancel.load(Ordering::Relaxed) && has_speech && utt_pcm.len() >= 1600 {
+            let pk_arc = state.parakeet_engine.clone();
+            let pcm_final = std::mem::take(&mut utt_pcm);
+            if let Ok(Ok(final_text)) = tokio::task::spawn_blocking(move || -> Result<String, String> {
+                let g = pk_arc.lock().map_err(|_| "parakeet lock".to_string())?;
+                let eng = g.as_ref().ok_or_else(|| "parakeet missing".to_string())?;
+                eng.transcribe_16k(&pcm_final).map_err(|e| e.to_string())
+            }).await {
+                let tail = committer.flush_utterance(&final_text);
+                if !tail.is_empty() {
+                    committed_all.push_str(&tail);
+                    match &target {
+                        Some(t) if matches!(t.focus_kind, FocusKind::Editable | FocusKind::Uncertain) => {
+                            if is_target_still_valid(t.hwnd) {
+                                let cancel_flag = state.typing_cancel.clone();
+                                let hwnd = t.hwnd;
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    type_into_window_with_delay(Some(hwnd), &tail, 0, &cancel_flag, |_, _| {})
+                                }).await;
+                            }
+                        }
+                        _ => {
+                            let _ = open_notes_with_text(&app_h, Some(tail));
+                        }
+                    }
+                }
+            }
+        }
+
+        let words_typed = committed_all.split_whitespace().count();
+        if !state.dictation_cancel.load(Ordering::Relaxed) && words_typed > 0 {
+            if let Ok(mut lh) = state.last_dictation_hwnd.lock() {
+                *lh = target.as_ref().map(|t| t.hwnd);
+            }
+            let _ = app_h.emit_to("mascot", "mascot:state", "success");
+            let _ = app_h.emit_to(
+                "listening",
+                "listening:state",
+                ListeningStatePayload {
+                    phase: "done".to_string(),
+                    target_title: target_title.clone(),
+                    live_text: None,
+                    committed_text: None,
+                    pending_word: None,
+                    first_word_ms,
+                    mic_rms: Some(0.0),
+                    status_hint: None,
+                    word_count: Some(words_typed),
+                    error_title: None,
+                    error_message: None,
+                },
+            );
+            state.dictation_active.store(false, Ordering::Relaxed);
+            let stay_ms = (cfg.result_stay_secs * 1000.0).round().max(500.0) as u64;
+            let out_ms = cfg.disappear_ms.clamp(80, 600);
+            tokio::time::sleep(Duration::from_millis(stay_ms)).await;
+            let _ = app_h.emit_to("listening", "listening:closing", ());
+            tokio::time::sleep(Duration::from_millis(out_ms)).await;
+            if let Some(w) = app_h.get_webview_window("listening") {
+                let _ = w.close();
+            }
+            let _ = app_h.emit_to("mascot", "mascot:listening", false);
+            return;
+        }
 
         if let Some(w) = app_h.get_webview_window("listening") {
+            let _ = app_h.emit_to("listening", "listening:closing", ());
+            tokio::time::sleep(Duration::from_millis(180)).await;
             let _ = w.close();
         }
         let _ = app_h.emit_to("mascot", "mascot:listening", false);
         state.dictation_active.store(false, Ordering::Relaxed);
-
-        if state.dictation_cancel.load(Ordering::Relaxed) || transcript.trim().is_empty() {
-            if transcript.trim().is_empty() && !state.dictation_cancel.load(Ordering::Relaxed) {
-                show_notice_toast(&app_h, "No speech detected", "Try speaking a bit closer.");
-            }
-            return;
-        }
-
-        // Enforce optional allow-list before routing/typing.
-        if !cfg.app_allow_list.is_empty() {
-            let allowed = target.as_ref().is_some_and(|t| {
-                let lower = t.title.to_ascii_lowercase();
-                cfg.app_allow_list
-                    .iter()
-                    .any(|pat| lower.contains(&pat.to_ascii_lowercase()))
-            });
-            if !allowed {
-                show_notice_toast(
-                    &app_h,
-                    "Dictation blocked",
-                    "Target app is not in your allow-list.",
-                );
-                return;
-            }
-        }
-
-        match target {
-            Some(t) => match t.focus_kind {
-                FocusKind::Password => {
-                    show_notice_toast(
-                        &app_h,
-                        "Password field",
-                        "Refusing to dictate into a password field.",
-                    );
-                }
-                FocusKind::NonEditable => {
-                    let _ = open_notes_with_text(&app_h, Some(transcript));
-                }
-                FocusKind::Editable | FocusKind::Uncertain => {
-                    if t.focus_kind == FocusKind::Uncertain {
-                        eprintln!(
-                            "[dictate] focus uncertain for hwnd={}; proceeding with target type",
-                            t.hwnd
-                        );
-                    }
-                    if !is_target_still_valid(t.hwnd) {
-                        show_notice_toast(
-                            &app_h,
-                            "Target closed",
-                            "Captured window is no longer available.",
-                        );
-                        return;
-                    }
-                    let cancel_flag = state.typing_cancel.clone();
-                    cancel_flag.store(false, Ordering::Relaxed);
-                    let hwnd = t.hwnd;
-                    let delay_ms = cfg.typing_delay_ms;
-                    let res = tokio::task::spawn_blocking(move || {
-                        type_into_window_with_delay(
-                            Some(hwnd),
-                            &transcript,
-                            delay_ms,
-                            &cancel_flag,
-                            |_, _| {},
-                        )
-                    })
-                    .await;
-                    match res {
-                        Ok(Ok(())) => {}
-                        Ok(Err(e)) => {
-                            show_notice_toast(&app_h, "Dictation type error", &e.to_string());
-                        }
-                        Err(e) => {
-                            show_notice_toast(&app_h, "Dictation error", &e.to_string());
-                        }
-                    }
-                }
-            },
-            None => {
-                let _ = open_notes_with_text(&app_h, Some(transcript));
-            }
+        if !state.dictation_cancel.load(Ordering::Relaxed) {
+            show_notice_toast(&app_h, "No speech detected", "Try speaking a bit closer.");
         }
     });
 }
