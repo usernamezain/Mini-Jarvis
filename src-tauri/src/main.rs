@@ -2513,7 +2513,7 @@ async fn execute_do_command_internal(
                 return Err("Blocked potentially destructive system command.".into());
             }
             let cmd_owned = command.clone();
-            let out = tokio::task::spawn_blocking(move || -> Result<String, String> {
+            tokio::task::spawn_blocking(move || -> Result<String, String> {
                 let mut c = std::process::Command::new("powershell");
                 c.args(["-NoProfile", "-Command", &cmd_owned]);
                 #[cfg(windows)]
@@ -2539,8 +2539,7 @@ async fn execute_do_command_internal(
                 }
             })
             .await
-            .map_err(|e| e.to_string())??;
-            out
+            .map_err(|e| e.to_string())??
         }
         AgentToolCall::CopyToClipboard { text } => {
             app.clipboard()
